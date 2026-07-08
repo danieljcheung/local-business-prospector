@@ -1,0 +1,145 @@
+{
+  "nail salon in Austin, TX": [
+    {
+      "token": null,
+      "nextPageToken": "token_nail_page_2",
+      "places": [
+        {
+          "id": "place_nail_1",
+          "displayName": { "text": "Austin Nail Spa" },
+          "formattedAddress": "123 Main St, Austin, TX 78701",
+          "location": { "latitude": 30.2672, "longitude": -97.7431 },
+          "googleMapsUri": "https://maps.google.com/?cid=1",
+          "businessStatus": "OPERATIONAL",
+          "primaryType": "nail_salon",
+          "types": ["nail_salon", "beauty_salon", "establishment", "point_of_interest"],
+          "nationalPhoneNumber": "(512) 555-0199",
+          "internationalPhoneNumber": "+1 512-555-0199",
+          "websiteUri": "https://austinnailspa.example.com",
+          "rating": 4.5,
+          "userRatingCount": 120,
+          "regularOpeningHours": {
+            "weekdayDescriptions": [
+              "Monday: 9:00 AM – 6:00 PM",
+              "Tuesday: 9:00 AM – 6:00 PM"
+            ]
+          }
+        },
+        {
+          "id": "place_nail_2",
+          "displayName": { "text": "Keep Austin Beautiful Salon" },
+          "formattedAddress": "456 Congress Ave, Austin, TX 78701",
+          "location": { "latitude": 30.2682, "longitude": -97.7421 },
+          "googleMapsUri": "https://maps.google.com/?cid=2",
+          "businessStatus": "OPERATIONAL",
+          "primaryType": "nail_salon",
+          "types": ["nail_salon", "beauty_salon", "establishment"],
+          "nationalPhoneNumber": "(512) 555-0200",
+          "internationalPhoneNumber": "+1 512-555-0200",
+          "rating": 4.8,
+          "userRatingCount": 85,
+          "regularOpeningHours": {
+            "weekdayDescriptions": [
+              "Monday: 10:00 AM – 7:00 PM"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "token": "token_nail_page_2",
+      "nextPageToken": null,
+      "places": [
+        {
+          "id": "place_nail_3",
+          "displayName": { "text": "South Austin Nails, Inc." },
+          "formattedAddress": "789 South Lamar Blvd, Austin, TX 78704",
+          "location": { "latitude": 30.2512, "longitude": -97.7631 },
+          "googleMapsUri": "https://maps.google.com/?cid=3",
+          "businessStatus": "OPERATIONAL",
+          "primaryType": "nail_salon",
+          "types": ["nail_salon", "establishment"],
+          "nationalPhoneNumber": "(512) 555-0300",
+          "internationalPhoneNumber": "+1 512-555-0300",
+          "websiteUri": "https://southaustinnails.example.com",
+          "rating": 4.0,
+          "userRatingCount": 50,
+          "regularOpeningHours": {
+            "weekdayDescriptions": [
+              "Wednesday: 9:00 AM – 5:00 PM"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "barber shop in Austin, TX": [
+    {
+      "token": null,
+      "nextPageToken": null,
+      "places": [
+        {
+          "id": "place_barber_1",
+          "displayName": { "text": "Austin Barber Co." },
+          "formattedAddress": "987 Guadalupe St, Austin, TX 78701",
+          "location": { "latitude": 30.2742, "longitude": -97.7411 },
+          "googleMapsUri": "https://maps.google.com/?cid=4",
+          "businessStatus": "OPERATIONAL",
+          "primaryType": "barber_shop",
+          "types": ["barber_shop", "hair_care", "establishment"],
+          "nationalPhoneNumber": "(512) 555-0400",
+          "internationalPhoneNumber": "+1 512-555-0400",
+          "websiteUri": "https://austinbarber.example.com",
+          "rating": 4.9,
+          "userRatingCount": 210,
+          "regularOpeningHours": {
+            "weekdayDescriptions": [
+              "Monday: 8:00 AM – 8:00 PM"
+            ]
+          }
+        },
+        {
+          "id": "place_nail_1",
+          "displayName": { "text": "Austin Nail Spa" },
+          "formattedAddress": "123 Main St, Austin, TX 78701",
+          "location": { "latitude": 30.2672, "longitude": -97.7431 },
+          "googleMapsUri": "https://maps.google.com/?cid=1",
+          "businessStatus": "OPERATIONAL",
+          "primaryType": "nail_salon",
+          "types": ["nail_salon", "beauty_salon", "establishment", "point_of_interest"],
+          "nationalPhoneNumber": "(512) 555-0199",
+          "internationalPhoneNumber": "+1 512-555-0199",
+          "websiteUri": "https://austinnailspa.example.com",
+          "rating": 4.5,
+          "userRatingCount": 120,
+          "regularOpeningHours": {
+            "weekdayDescriptions": [
+              "Monday: 9:00 AM – 6:00 PM",
+              "Tuesday: 9:00 AM – 6:00 PM"
+            ]
+          }
+        },
+        {
+          "id": "place_barber_2",
+          "displayName": { "text": "The \"Gentleman's\" Lounge, LLC" },
+          "formattedAddress": "101 Barber Lane, Suite A\nAustin, TX 78701",
+          "location": { "latitude": 30.2812, "longitude": -97.7381 },
+          "googleMapsUri": "https://maps.google.com/?cid=5",
+          "businessStatus": "OPERATIONAL",
+          "primaryType": "barber_shop",
+          "types": ["barber_shop", "establishment"],
+          "nationalPhoneNumber": "(512) 555-0500",
+          "internationalPhoneNumber": "+1 512-555-0500",
+          "websiteUri": "https://gentlemenslounge.example.com",
+          "rating": 4.2,
+          "userRatingCount": 15,
+          "regularOpeningHours": {
+            "weekdayDescriptions": [
+              "Thursday: 9:00 AM – 5:00 PM"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+node_modules
+dist
+out
+local:
+tmp_*
+page.html
+script.js
+style.css
+logs
+.env*
+.git

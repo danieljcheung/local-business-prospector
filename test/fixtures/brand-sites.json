@@ -1,0 +1,104 @@
+{
+  "place_nail_1": {
+    "voice": "warm, polished, neighborhood-minded",
+    "palette": {
+      "background": "#fffaf5",
+      "surface": "#ffffff",
+      "primary": "#2f1f1b",
+      "accent": "#b86b5d",
+      "text": "#211815",
+      "muted": "#6f625e"
+    },
+    "hero": {
+      "eyebrow": "Austin nail studio",
+      "headline": "Thoughtful nail care with a calm Austin feel",
+      "subheadline": "Austin Nail Spa pairs meticulous manicures with a relaxed neighborhood salon experience.",
+      "primaryCta": "Book through the studio website"
+    },
+    "services": [
+      "Manicures",
+      "Pedicures",
+      "Polish care",
+      "Nail salon services"
+    ],
+    "about": {
+      "heading": "A polished stop on Main Street",
+      "body": "Use this draft as a tasteful starting point based on the Google Places profile, reviews, and photos for Austin Nail Spa."
+    },
+    "reviewsIntro": "Recent Google reviewers mention careful work, clean surroundings, and friendly service.",
+    "photosIntro": "Selected Google Place photos set the visual tone for this draft.",
+    "photoPlan": [
+      {
+        "photoId": "photo_1",
+        "placement": "hero",
+        "alt": "Austin Nail Spa salon interior",
+        "caption": "A welcoming first impression for the hero section"
+      },
+      {
+        "photoId": "photo_2",
+        "placement": "gallery",
+        "alt": "Austin Nail Spa polish detail",
+        "caption": "Google Place photo selected for the gallery"
+      }
+    ],
+    "booking": {
+      "heading": "Book through the studio website",
+      "body": "Use the official business website for current appointment options.",
+      "disabledCta": "Book online"
+    },
+    "page_html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Austin Nail Spa custom draft</title></head><body><main class=\"austin-editorial-page\"><section class=\"opening-split\"><div class=\"opening-copy\"><p class=\"micro\">Austin nail studio</p><h1>Austin Nail Spa</h1><p>Custom Austin nail care shaped around meticulous manicures, calm service, and a neighborhood Main Street rhythm.</p><a class=\"primary-action\" href=\"https://austinnailspa.example.com\" target=\"_blank\" rel=\"noopener noreferrer\">Book through the studio website</a></div><figure class=\"opening-photo\"><img src=\"https://lh3.googleusercontent.com/test-photo-1\" alt=\"Austin Nail Spa salon interior\"><figcaption>A welcoming first impression from Google Place photos.</figcaption></figure></section><section class=\"proof-band\"><article><strong>4.5 stars</strong><span>120 Google reviews</span></article><article><strong>123 Main St</strong><span>Austin, TX 78701</span></article><article><strong>Meticulous manicure</strong><span>Mia R. on Google</span></article></section><section class=\"review-story\"><h2>What guests notice</h2><p>Recent Google reviewers mention a meticulous manicure, a calm team, clean surroundings, friendly service, and long-lasting polish.</p><figure><img src=\"https://lh3.googleusercontent.com/test-photo-2\" alt=\"Austin Nail Spa polish detail\"><figcaption>Polish details support the warm, precise visual story.</figcaption></figure></section><section class=\"about-section\"><h2>About Us</h2><p>A polished stop on Main Street. Use this draft as a tasteful starting point based on the Google Places profile, reviews, and photos for Austin Nail Spa.</p></section><section class=\"services-list\"><h2>Our Services</h2><ul><li>Manicures</li><li>Pedicures</li><li>Polish care</li><li>Nail salon services</li></ul></section><section class=\"photo-gallery\"><h2>Photo Gallery</h2><div class=\"gallery-grid\"><img src=\"https://lh3.googleusercontent.com/test-photo-1\" alt=\"Austin Nail Spa interior\"><img src=\"https://lh3.googleusercontent.com/test-photo-2\" alt=\"Austin Nail Spa polish\"></div></section><div class=\"booking-section\"><h2>Booking Preview</h2><p>Select date and time to reserve your appointment.</p><a class=\"booking-button\" href=\"https://austinnailspa.example.com\">Book online</a></div><footer class=\"contact-footer\"><h2>Contact & Visit Us</h2><p>Address: 123 Main St, Austin, TX 78701</p><p>Call: <a href=\"tel:5125550199\">512-555-0199</a></p></footer></main></body></html>",
+    "page_css": ":root { color-scheme: light; } body { margin: 0; background: #fffaf5; color: #211815; font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .austin-editorial-page { min-height: 100vh; } .opening-split { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(280px, 1.1fr); gap: clamp(24px, 5vw, 72px); align-items: center; padding: clamp(32px, 7vw, 96px); } .micro { color: #b86b5d; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; } h1 { font-family: Georgia, serif; font-size: clamp(3rem, 9vw, 8rem); line-height: 0.88; letter-spacing: -0.07em; margin: 0 0 24px; } .opening-copy p:not(.micro) { font-size: clamp(1.1rem, 2vw, 1.45rem); max-width: 34rem; } .primary-action { display: inline-flex; margin-top: 20px; padding: 14px 22px; border-radius: 999px; background: #2f1f1b; color: #fffaf5; text-decoration: none; font-weight: 800; } .opening-photo { margin: 0; border-radius: 36px; overflow: hidden; background: #ffffff; box-shadow: 0 30px 80px rgba(33, 24, 21, 0.16); } img { display: block; width: 100%; height: auto; object-fit: cover; } figcaption { padding: 14px 18px 18px; color: #6f625e; } .proof-band { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: #b86b5d; margin: 0 clamp(24px, 6vw, 96px); } .proof-band article { background: #ffffff; padding: 24px; } .proof-band strong, .proof-band span { display: block; } .review-story { padding: clamp(32px, 7vw, 96px); display: grid; grid-template-columns: 0.8fr 1.2fr; gap: 36px; align-items: start; } .review-story h2 { font-family: Georgia, serif; font-size: clamp(2rem, 5vw, 4rem); margin: 0; } .about-section { padding: 40px; background: #ffffff; } .services-list { padding: 40px; } .photo-gallery { padding: 40px; } .gallery-grid { display: flex; gap: 16px; } .booking-section { padding: 40px; } .booking-button { display: inline-block; background: #2f1f1b; color: white; padding: 10px 20px; } .contact-footer { padding: 40px; background: #2f1f1b; color: white; } @media (max-width: 760px) { .opening-split, .review-story, .proof-band { grid-template-columns: 1fr; margin-left: 0; margin-right: 0; } }",
+    "design_rationale": "Warm editorial split-page design using Google photos, review proof, and direct website booking."
+  },
+  "place_nail_2": {
+    "voice": "bright, neighborhood-focused, careful",
+    "palette": {
+      "background": "#fffaf5",
+      "surface": "#ffffff",
+      "primary": "#2f1f1b",
+      "accent": "#b86b5d",
+      "text": "#211815",
+      "muted": "#6f625e"
+    },
+    "hero": {
+      "eyebrow": "Congress Avenue nail studio",
+      "headline": "Careful nail services with an Austin neighborhood feel",
+      "subheadline": "Keep Austin Beautiful Salon pairs thoughtful manicures with a convenient Congress Avenue location.",
+      "primaryCta": "Booking coming soon"
+    },
+    "services": [
+      "Manicures",
+      "Polish care",
+      "Pedicure services",
+      "Nail salon appointments"
+    ],
+    "about": {
+      "heading": "A careful salon stop near Congress Avenue",
+      "body": "Use this draft as a tasteful starting point based on the Google Places profile, reviews, and photos for Keep Austin Beautiful Salon."
+    },
+    "reviewsIntro": "Recent Google reviewers mention thoughtful service, tidy stations, and a friendly local team.",
+    "photosIntro": "Selected Google Place photos set the visual tone for this draft.",
+    "photoPlan": [
+      {
+        "photoId": "photo_1",
+        "placement": "hero",
+        "alt": "Keep Austin Beautiful Salon service area",
+        "caption": "A polished first impression for the hero section"
+      },
+      {
+        "photoId": "photo_2",
+        "placement": "gallery",
+        "alt": "Keep Austin Beautiful Salon nail care detail",
+        "caption": "Google Place photo selected for the gallery"
+      }
+    ],
+    "booking": {
+      "heading": "Booking placeholder",
+      "body": "This draft does not connect to scheduling because no official website was listed.",
+      "disabledCta": "Booking coming soon"
+    },
+    "page_html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Keep Austin Beautiful Salon custom draft</title></head><body><main class=\"congress-card-page\"><section class=\"salon-marquee\"><div><p class=\"overline\">Congress Avenue nail studio</p><h1>Keep Austin Beautiful Salon</h1><p>Careful Congress Avenue services presented through a bright card-based page for thoughtful manicures and tidy stations.</p><button type=\"button\" aria-disabled=\"true\">Booking coming soon</button></div><img src=\"https://lh3.googleusercontent.com/test-photo-3\" alt=\"Keep Austin Beautiful Salon service area\"></section><section class=\"cards\"><article><h2>Guest notes</h2><p>Avery L. mentions thoughtful service, tidy stations, and careful manicures every visit.</p></article><article><h2>Location</h2><p>456 Congress Ave, Austin, TX 78701</p></article><article><h2>Rating</h2><p>4.8 stars from 85 Google reviews.</p></article></section><section class=\"photo-note\"><figure><img src=\"https://lh3.googleusercontent.com/test-photo-4\" alt=\"Keep Austin Beautiful Salon nail care detail\"><figcaption>Google Place photo selected for a crisp service-detail moment.</figcaption></figure><p>The page keeps a clean, civic rhythm around the Congress Avenue location and verified Google review language.</p></section><section class=\"about-section\"><h2>About Us</h2><p>A careful salon stop near Congress Avenue. Use this draft as a tasteful starting point based on the Google Places profile, reviews, and photos for Keep Austin Beautiful Salon.</p></section><section class=\"services-list\"><h2>Our Services</h2><ul><li>Manicures</li><li>Polish care</li><li>Pedicure services</li><li>Nail salon appointments</li></ul></section><section class=\"photo-gallery\"><h2>Photo Gallery</h2><div class=\"gallery-grid\"><img src=\"https://lh3.googleusercontent.com/test-photo-3\" alt=\"Keep Austin Beautiful Salon interior\"><img src=\"https://lh3.googleusercontent.com/test-photo-4\" alt=\"Keep Austin Beautiful Salon details\"></div></section><div class=\"booking-section\"><h2>Booking Preview</h2><button class=\"booking-button\" type=\"button\" disabled>Booking coming soon</button></div><footer class=\"contact-footer\"><h2>Contact & Visit Us</h2><p>Address: 456 Congress Ave, Austin, TX 78701</p><p>Call: <a href=\"tel:5125550188\">512-555-0188</a></p></footer></main></body></html>",
+    "page_css": "body { margin: 0; background: #f7fbff; color: #152131; font-family: Inter, ui-sans-serif, system-ui, sans-serif; } .congress-card-page { padding: clamp(20px, 5vw, 72px); } .salon-marquee { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 0.75fr); gap: 28px; align-items: stretch; min-height: 72vh; } .salon-marquee > div, .cards article, .photo-note { border: 1px solid #cbd9e6; background: #ffffff; border-radius: 28px; padding: clamp(24px, 5vw, 56px); } .overline { color: #3f7f9f; font-weight: 900; letter-spacing: 0.16em; text-transform: uppercase; } h1 { font-size: clamp(2.8rem, 8vw, 7rem); line-height: 0.92; margin: 0 0 22px; letter-spacing: -0.06em; } h2 { margin-top: 0; } button { border: 0; border-radius: 16px; padding: 14px 18px; background: #d8e7f0; color: #4d6072; font-weight: 800; } .salon-marquee img { border-radius: 28px; width: 100%; height: 100%; object-fit: cover; } .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 18px 0; } .photo-note { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 24px; align-items: center; } figure { margin: 0; } figure img { width: 100%; border-radius: 22px; } figcaption { color: #586b7d; margin-top: 10px; } .about-section { padding: 40px; background: #ffffff; border-radius: 28px; margin-bottom: 18px; } .services-list { padding: 40px; background: #ffffff; border-radius: 28px; margin-bottom: 18px; } .photo-gallery { padding: 40px; background: #ffffff; border-radius: 28px; margin-bottom: 18px; } .gallery-grid { display: flex; gap: 16px; } .booking-section { padding: 40px; background: #ffffff; border-radius: 28px; margin-bottom: 18px; } .booking-button { display: inline-block; } .contact-footer { padding: 40px; background: #152131; color: white; border-radius: 28px; } @media (max-width: 760px) { .salon-marquee, .cards, .photo-note { grid-template-columns: 1fr; min-height: auto; } }",
+    "design_rationale": "Bright card-based layout tailored to Congress Avenue location, tidy station reviews, and disabled booking state."
+  }
+}

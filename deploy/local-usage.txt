@@ -1,0 +1,184 @@
+Local Business Prospector - Deployment & Docker Execution Notes
+===============================================================
+
+This directory contains execution and deployment guidelines for the local business prospector container. It hosts a web UI and API server on port 8787, generates brand-matched static websites for prospects, and can run production OMP mode by calling an internal HTTP OMP worker service instead of a dashboard-local subprocess.
+
+Running via Docker
+------------------
+
+1. Build the Docker Image:
+   $ docker build -t local-business-prospector .
+
+   For production deployment (including Talos/Kubernetes networks), the container defaults to binding to all interfaces (HOST=0.0.0.0) to enable container/pod routing. Talos deployments must run behind a Kubernetes Service, NetworkPolicy, and Ingress controller with authentication enforced (such as Ingress-managed auth or AUTH_MODE/OPERATOR_TOKEN validation) to prevent public unauthenticated exposure. Direct, unauthenticated production exposure is unacceptable. We do not rely on loopback binding for authentication; instead, you must explicitly configure authentication using the AUTH_MODE environment variable.
+
+   Run the container securely by using a non-root user, a read-only root filesystem, dropping all capabilities, and preventing privilege escalation. Mount a persistent volume/directory to "/app/out" to retain data (like SQLite DB, site output, and caches).
+
+   $ docker run --rm \
+       --read-only \
+       --tmpfs /tmp \
+       --cap-drop=ALL \
+       --security-opt=no-new-privileges:true \
+       --user 1000:1000 \
+       -p 8787:8787 \
+      -e AUTH_MODE="operator-token" \
+      -e OPERATOR_TOKEN="your-secure-operator-token" \
+      -e SITE_GENERATION_MODE="omp" \
+      -e OMP_WORKER_URL="http://internal-omp-worker:8788" \
+      -e OMP_WORKER_TOKEN="from-kubernetes-secret" \
+      -e SQLITE_DB_PATH="/app/out/local-business-prospector.sqlite" \
+      -e SITES_OUT="/app/out/sites" \
+      -e ALLOWED_ORIGINS="https://prospector.danieljcheung.com" \
+      -e GOOGLE_MAPS_API_KEY="your-google-places-api-key" \
+      -e CLOUDFLARE_R2_BUCKET="your-bucket" \
+      -e CLOUDFLARE_R2_ACCESS_KEY_ID="your-access-key-id" \
+      -e CLOUDFLARE_R2_SECRET_ACCESS_KEY="your-secret-key" \
+      -e CLOUDFLARE_R2_ACCOUNT_ID="your-account-id" \
+       -v "$(pwd)/out:/app/out" \
+       local-business-prospector
+
+3. Running the Legacy CLI Option:
+   The CLI script can be run inside the container by overriding the entrypoint and executing the compiled script:
+
+   $ docker run --rm \
+       --read-only \
+       --tmpfs /tmp \
+       --cap-drop=ALL \
+       --security-opt=no-new-privileges:true \
+       --user 1000:1000 \
+       --entrypoint node \
+       -e GOOGLE_MAPS_API_KEY="your-google-places-api-key" \
+       -v "$(pwd)/out:/app/out" \
+       local-business-prospector \
+       dist/bin/local-business-prospector.js \
+       --area "Austin, TX" \
+       --category "nail salon" \
+       --category "barber shop" \
+       --format csv \
+       --out out/leads.csv
+
+Production Deployment & Environment Configuration
+------------------------------------------------
+- AUTH_MODE: Configures the dashboard authentication boundary. Options are:
+  * off: Default. Unauthenticated local-dev mode only. Restricts access to loopback interface unless ALLOW_UNAUTHENTICATED_PUBLIC=true is set.
+  * operator-token: Verifies incoming requests via a Bearer token matching OPERATOR_TOKEN.
+  * trusted-proxy: Header-based authentication. Trusts the X-Auth-Proxy-Secret header matching TRUSTED_PROXY_SECRET.
+- SQLITE_DB_PATH: Path to the persistent SQLite database (production: /app/out/local-business-prospector.sqlite). If unset, the server uses the legacy local JSON fallback, which is not production-ready.
+- DATA_ROOT: Optional directory path specifying where generated files are stored (defaults to /app/out).
+- SITE_GENERATION_MODE: Generation mode for static website drafts. Options are:
+  * reference: Generates website drafts deterministically from real Google Places metadata and photos. Optimal for high-volume cold prospecting.
+  * live (default): Uses the full Mastra-powered agent network (requires OPENAI_API_KEY).
+  * omp: In production, sends generation requests to the internal OMP worker service at OMP_WORKER_URL. If OMP_WORKER_URL is omitted, local development falls back to the existing OMP subprocess path.
+- OMP_WORKER_URL: Absolute internal worker URL, e.g. http://<internal-omp-worker-service>:8788. Required for Kubernetes OMP mode.
+- OMP_WORKER_TOKEN: Optional bearer token for dashboard-to-worker auth. Source from a Kubernetes Secret.
+- OMP_RPC_MODEL / OMP_RPC_FALLBACK_MODEL / OMP_RPC_THINKING / OMP_RPC_DISABLE_TOOLS / OMP_RPC_DISABLE_SKILLS / OMP_RPC_AUTO_APPROVE / OMP_RPC_SKILLS: OMP generation options forwarded to the worker or used by the local subprocess fallback.
+- OMP_RPC_COMMAND / OMP_RPC_TRANSPORT / OMP_RPC_ARGS: Local subprocess fallback only.
+- OMP_GENERATION_TIMEOUT_MS: Timeout for OMP worker/subprocess generation jobs in milliseconds. Defaults to 900000.
+ - GOOGLE_MAPS_BROWSER_API_KEY: The API key embedded in the generated HTML for the Maps JavaScript API / Places UI Kit. This key must be browser-restricted and configured separately from the server's backend Places key (GOOGLE_MAPS_API_KEY) to prevent key exposure.
+ - GOOGLE_MAPS_MAP_ID: The optional map ID embedded in the generated HTML for customized Google Maps styling.
+ - ALLOW_UNAUTHENTICATED_PUBLIC: Set to "true" to allow public access in "off" mode (never use in production).
+- ALLOWED_ORIGINS: Comma-separated browser origins allowed for CORS when served behind a reverse proxy.
+- CREDENTIAL_ENTRY_MODE: Configures if ephemeral session key entry is enabled. Options are:
+  * session: Enables authenticated ephemeral server-side session credential entry (returning `credentialEntry.mode = 'session'` in the API). Users can POST temporary keys to /api/settings/providers and DELETE them when done.
+  * (any other value / unset): Default. Ephemeral key entry is disabled (returning `credentialEntry.mode = 'disabled'` in the API). API keys are sourced solely from process environment variables (e.g. GOOGLE_MAPS_API_KEY, OPENAI_API_KEY). Environment variables/Kubernetes Secrets remain the recommended secure source of truth in production. Mutating provider endpoints are disabled.
+ - CLOUDFLARE_R2_BUCKET: The name of the Cloudflare R2 bucket.
+ - CLOUDFLARE_R2_ACCESS_KEY_ID: The access key ID for R2 storage API access.
+ - CLOUDFLARE_R2_SECRET_ACCESS_KEY: The secret access key for R2 storage API access.
+ - CLOUDFLARE_R2_ACCOUNT_ID: Cloudflare account ID, used to build the endpoint URL (https://${CLOUDFLARE_R2_ACCOUNT_ID}.r2.cloudflarestorage.com) if CLOUDFLARE_R2_ENDPOINT is not provided.
+ - CLOUDFLARE_R2_ENDPOINT: The S3 API endpoint. Overrides account ID calculation if set.
+ - CLOUDFLARE_R2_REGION: S3 region. Defaults to "auto".
+ - CLOUDFLARE_R2_PREFIX: Object key prefix/directory. Defaults to "kept-sites".
+ - KEEP_SITE_MAX_ZIP_BYTES: Cap on keep-site ZIP buffer length. Defaults to 26214400 (25 MiB).
+ - CLOUDFLARE_PAGES_PROJECT_NAME: Optional Pages project name in hosting metadata.
+ - CLOUDFLARE_PAGES_CUSTOMER_BASE_URL: Optional planned customer Pages URL base.
+
+API Key Ephemeral Session Entry Notes:
+--------------------------------------
+* Keys entered in session mode are stored strictly in-memory on the server and are never written to any persistent storage or logs.
+* Keys are never stored in browser storage (like localStorage or sessionStorage) or returned raw to the browser. API status responses redact the keys, returning only the source and the last 4 characters for verification.
+* Any server restart instantly clears all session keys.
+* Ephemeral session entry is an authenticated/internal convenience; environment variables/Kubernetes Secrets remain the primary production source of truth.
+
+Kubernetes Production Topology & SQLite PVC
+-------------------------------------------
+Production runs at https://prospector.danieljcheung.com. Public Ingress routes only to the Node dashboard/API Service. The OMP worker is ClusterIP-only with no public Ingress; NetworkPolicy should permit calls only from dashboard pods. The dashboard env includes SITE_GENERATION_MODE=omp, OMP_WORKER_URL=http://<internal-omp-worker-service>:8788, OMP_WORKER_TOKEN from a Kubernetes Secret, SQLITE_DB_PATH=/app/out/local-business-prospector.sqlite, SITES_OUT=/app/out/sites, AUTH_MODE=operator-token or trusted-proxy, and ALLOWED_ORIGINS=https://prospector.danieljcheung.com.
+
+Mount one ReadWriteOnce PVC at /app/out and run one dashboard writer replica:
+- /app/out/local-business-prospector.sqlite - SQLite state database. Global call/lead state is stored by Google place_id and overlaid onto saved searches.
+- /app/out/sites/ - Generated brand static sites and manifest.json.
+- /app/out/searches/ - Legacy local JSON search logs only; JSON fallback is not production-ready.
+- /app/out/cache/ - Cached Google Places API results.
+
+Keep Site and Cloudflare Publishing Boundary
+--------------------------------------------
+- Keep Site job polling remains transient in this pass. If a pod restarts mid-upload, clients can lose the job status response, but a completed Keep Site operation is still recorded in manifest.json plus private R2 ZIP metadata.
+- Private Keep-Site Archive: the ZIP includes site-data.json and internal prospect/brand metadata. Never upload it to Pages Direct Upload, dashboard drag-and-drop, Temporary Cloudflare Accounts, temporary Workers static assets, or any "Drop" flow.
+- As of the docs reviewed for this plan, there is no separate production hosting product literally named Cloudflare Drop. The matching static-site features are Cloudflare Pages Direct Upload and dashboard drag-and-drop; the matching agentic feature is Temporary Cloudflare Accounts for AI agents using `wrangler deploy --temporary`.
+- Cloudflare Pages Direct Upload with Wrangler uses `npx wrangler pages deploy <PUBLIC_DIR> --project-name=<PROJECT_NAME>` and does not support ZIP uploads. Listed limits are 20,000 files and 25 MiB per file.
+- Dashboard drag-and-drop can upload a folder or ZIP manually, with listed limits of 1,000 files and 25 MiB per file.
+- Temporary Cloudflare Accounts require Wrangler 4.102.0 or later, use `npx wrangler deploy --temporary`, produce a claim URL, expire after 60 minutes if unclaimed, and are not for production or CI/CD.
+- Safe manual Pages/Drop publishing requires a customer-safe folder containing only public static assets, excluding site-data.json, manifest.json, *-data.json, and private ZIPs. The customer_safe_publish_required flag records this invariant.
+- Do not add runtime wrangler shell-outs, Pages API deployments, or temporary-account claim flows in this pass.
+
+Health & Readiness Probes
+-------------------------
+The application provides unauthenticated probes:
+- /health and /api/health are shallow liveness endpoints returning {"status":"healthy"}.
+- /ready and /api/ready are readiness endpoints. They fail without SQLite, without a readable/writable output directory, or when SITE_GENERATION_MODE=omp requires an OMP worker and OMP_WORKER_URL or /healthz is unavailable.
+
+For Kubernetes:
+```yaml
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 8787
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: 8787
+```
+
+Metrics and Observability
+-------------------------
+To minimize dependencies and CPU/memory overhead inside the container, there is no active Prometheus scraping endpoint. Job progress (both generation and R2 keep/upload) can be monitored by polling `/api/site-jobs/:jobId` and `/api/site-keep-jobs/:jobId` respectively. Master metadata can be read from out/sites/manifest.json. In addition, standard logs record runtime actions and redacted error codes.
+- Search fanout, enrichment batches, active site-generation and keep jobs, retained completed jobs, request body sizes, and call-tracking text fields are bounded to reduce accidental API spend and resource exhaustion.
+
+Public/Internal Boundary & Provenance Safety
+--------------------------------------------
+- The public website (`index.html`) is strictly customer-facing and must not expose developer or pipeline-internal provenance details (e.g. "OMP simulation", "no API keys used", "cached source/data/metadata", "offline source", "not live Google/OpenAI/Mastra", "source_path", "api_usage", "live_agent_pipeline", "simulated_agents", "cached local search metadata", "cached primary type", "cached row", "this simulated page").
+- Agents must translate missing photos or disabled bookings into customer-safe, professional language (e.g. "Photos coming soon!" or "Please call us to book your appointment").
+- All internal metadata, warnings, and diagnostic records remain private and are stored solely in the `site-data.json` file and server logs.
+
+Booking & Team Preview Module
+-----------------------------
+- Generated nail salon pages receive a deterministic static booking/team preview module.
+- The module includes:
+  * Service selection cards (visual-only, non-functional).
+  * Generic artist/team cards representing stylized staff without inventing specific staff names or credentials.
+  * Date/time preference chips (e.g. "Morning preference", "Afternoon preference") rather than exact appointment slots or real-time availability.
+  * A deterministic booking CTA: if a business has a registered website, renders a mock/disabled "Book Online" button showing how the CTA would appear on the proposed replacement site; if no website is registered, renders a visibly disabled, non-functional element using call or confirm language (e.g., "Please call to book").
+- Preview Invariant: No live booking backend, interactive forms, prices, staff names, exact slots, or client-side scripts are generated, complying with static-site security and sanitizer rules.
+- OMP Mode Exception: In OMP/trusted mode, this deterministic booking preview replacement is bypassed. The OMP agent is free to author and preserve custom client-side mock booking, team profile showcases, and portfolio galleries directly, subject to the trust/no-sanitization risk.
+
+Dashboard UI & Team Workflow Features
+-------------------------------------
+The local web UI dashboard is served at port 8787. Key workflow and data control details include:
+- Dynamic Searched-Area Dashboard: The dashboard does not show a fixed market (e.g. Austin, TX) but dynamically loads and displays search results for the user-specified query area. Austin, TX remains available as a labeled example.
+- Map Coordinate Representation: Map markers represent leads using actual Google Places latitude/longitude coordinates when available. If coordinates are missing, approximate searched-area fallback positioning is used.
+- Generated Site Preview: The preview drawer uses a hybrid workflow that loads metadata from "/sites/:slug/site-data.json" and displays a real live HTML iframe preview where practical.
+- Do Not Call (DNC) Rules: Enforced at both the frontend (disables website generation and re-draft controls, and automatically excludes leads from bulk selection/generation) and backend levels (the site generation API explicitly blocks generation for leads flagged as `do_not_call`).
+- Bulk Enrichment: Details lazy enrichment requests are chunked into batches of <=25 Place IDs per request to prevent timeouts and optimize Place Details retrieval.
+- Saved Search Restore: Clicking a saved search fetches the history and restores active UI selections. Subsequent pagination ("Load More") continues cleanly from the saved queryPlan.
+- Search Scope UI: Configures cheap (basic contact info) or rich (full metadata, hours, ratings, and reviews) search detail levels, reflecting the honest detail level requested from the Places API.
+- Call Notes & Clears: Supports call tracking notes and attributes. Priority, Assignee, and Call Notes clears use strict null/empty semantics.
+- Draft Reviews: Dedicated UI buttons let team members review and tag drafts as "Needs Review", "Approved", or "Rejected" (stored in browser local session).
+- Diagnostics & Provider Status: Provides real-time visibility into the status of active generation jobs (current stage logs, transient retry alerts, diagnostics) and the status of API providers (Google & OpenAI configuration source).
+
+Validation Commands
+-------------------
+- Verify container health status:
+  $ docker inspect --format='{{json .State.Health}}' <container-id>
+- Verify local API server health:
+  $ curl -f http://127.0.0.1:8787/health
+- Validate build and execute backend/UI tests:
+  $ npm run validate
+

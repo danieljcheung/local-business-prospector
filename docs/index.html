@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Local Business Prospector - App Documentation</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            max-width: 800px;
+            margin: 40px auto;
+            padding: 0 20px;
+        }
+        h1, h2, h3 {
+            border-bottom: 1px solid #eaecef;
+            padding-bottom: 0.3em;
+        }
+        a {
+            color: #0366d6;
+            text-decoration: none;
+        }
+        a:hover {
+            text-decoration: underline;
+        }
+        .back-link {
+            display: inline-block;
+            margin-bottom: 20px;
+        }
+        .footer {
+            margin-top: 40px;
+            font-size: 0.85em;
+            color: #586069;
+            border-top: 1px solid #eaecef;
+            padding-top: 20px;
+        }
+        code {
+            background-color: rgba(27,31,35,0.05);
+            padding: 0.2em 0.4em;
+            border-radius: 3px;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+            font-size: 85%;
+        }
+        pre {
+            background-color: #f6f8fa;
+            padding: 16px;
+            border-radius: 3px;
+            overflow: auto;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+            font-size: 85%;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        th, td {
+            border: 1px solid #dfe2e5;
+            padding: 8px 12px;
+            text-align: left;
+        }
+        th {
+            background-color: #f6f8fa;
+        }
+    </style>
+</head>
+<body>
+    <a class="back-link" href="../../../docs/index.html">&larr; Back to Control Plane Dashboard</a>
+    <h1>Local Business Prospector Contract</h1>
+    <p>The Local Business Prospector is a Node.js ESM application that features a local web UI dashboard and an LLM-powered static website generation pipeline, in addition to its command-line interface. It is designed to automate Google Places business lead discovery for specific categories like <strong>nail salons</strong> and <strong>barber shops</strong> in user-specified locations, and generate brand-matched static websites for these prospects.</p>
+
+    <h2>Local Web UI &amp; HTTP API Endpoint Specification</h2>
+    <p>The application runs a lightweight web server (defaulting to port <code>8787</code>) with the following HTTP API endpoints:</p>
+    <ul>
+        <li>
+            <strong><code>POST /api/search</code></strong>: Parses a JSON payload containing <code>area</code>, <code>categories</code>, and <code>limit</code>. It normalizes inputs, queries the Google Places API (or fixture files), and registers a search session, returning a unique <code>searchId</code> alongside the business results.
+        </li>
+        <li>
+            <strong><code>POST /api/sites</code></strong>: Parses a JSON payload containing <code>searchId</code>, <code>placeId</code>, and optionally <code>force</code>. It fetches Google Places Details and Photo URLs for the business, and triggers website generation:
+            <ul>
+                <li><strong>Regeneration &amp; Existing Sites:</strong> If a site already exists in the manifest for the business and <code>force: true</code> is not supplied in the request body, the endpoint returns an HTTP <code>409 Conflict</code> JSON response containing the existing site details, the static URL, and a <code>needsConfirmation: true</code> flag. The UI uses this response to prompt the operator for confirmation before retrying with <code>force: true</code> to overwrite/regenerate the site.</li>
+                <li><strong>Fixture Mode (Offline):</strong> Executes synchronously, invoking a fixture-based model simulator, and returns the generated website metadata and URL (HTTP 200).</li>
+                <li><strong>Live Mode:</strong> Queues an asynchronous site generation job running the Mastra agent network, returning a unique <code>jobId</code> (HTTP 202 <code>{ jobId, status, statusUrl }</code>). The UI then polls the job status endpoint.</li>
+            </ul>
+        </li>
+        <li>
+            <strong><code>GET /api/site-jobs/:jobId</code></strong>: Retrieves the status of a queued or running live generation job, returning its state (<code>queued</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>), current stage (e.g., <code>details</code>, <code>palette</code>, <code>content</code>, <code>composition</code>, <code>evaluation</code>, etc.), last successful stage (<code>lastStage</code> when available), progress message, resulting site data (if successful), or redacted/actionable error details (if failed).
+        </li>
+        <li>
+            <strong><code>GET /api/sites</code></strong>: Reads and returns the master <code>manifest.json</code> listing all generated websites.
+        </li>
+        <li>
+            <strong><code>GET /api/settings/providers</code></strong>: Retrieves the status metadata of the configured API providers (Google and OpenAI). Responses redact the raw keys, returning only whether the key is configured, the source (<code>environment</code>, <code>session</code>, or <code>missing</code>), and the last 4 characters if configured.
+        </li>
+        <li>
+            <strong><code>POST /api/settings/providers</code></strong>: Accepts JSON payload with temporary provider credentials (e.g. <code>{ google: { apiKey }, openai: { apiKey, model } }</code> or flat keys <code>{ googleMapsApiKey, openAiApiKey, openAiModel }</code>). This endpoint is only enabled when <code>CREDENTIAL_ENTRY_MODE=session</code> and stores keys purely in-memory. Mutating requests are subject to origin checks and standard request validation.
+        </li>
+        <li>
+            <strong><code>DELETE /api/settings/providers/:provider</code></strong>: Clears the specified session credentials where <code>:provider</code> is <code>google</code>, <code>openai</code>, or <code>session</code> (to clear all session credentials). Only enabled when <code>CREDENTIAL_ENTRY_MODE=session</code>.
+        </li>
+        <li>
+            <strong><code>POST /api/sites/:slug/keep</code></strong>: Persists the generated website for the prospect. Expects JSON body with <code>{ "placeId": string }</code> (client-supplied storage/hosting fields are ignored). If R2 storage is not configured, returns HTTP 400. If the site has already been kept for the current draft version (idempotency check matching the latest draft generated timestamp), it returns HTTP 200 with <code>{ site, url, keep, alreadyKept: true }</code> without uploading again. Otherwise, it queues an asynchronous keep-site job and returns HTTP 202 <code>{ jobId, status: 'queued', statusUrl: '/api/site-keep-jobs/:jobId' }</code>.
+        </li>
+        <li>
+            <strong><code>GET /api/site-keep-jobs/:jobId</code></strong>: Retrieves the status of a queued, running, succeeded, or failed keep-site job, returning its state (<code>queued</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>), stage (<code>queued</code>, <code>packaging</code>, <code>uploading</code>, <code>recording</code>, <code>done</code>, <code>failed</code>), progress message, result (if successful), or error details (if failed).
+        </li>
+    </ul>
+    <h2>Polished Dashboard &amp; Team Workflow UI Features</h2>
+    <p>The local web UI dashboard is served at port <code>8787</code>. It implements the following interactive features and operations:</p>
+    <ul>
+        <li>
+            <strong>Dynamic Searched-Area Dashboard</strong>: The UI does not target a fixed market (such as a hard-coded Austin sweep) but dynamically queries and presents leads for the active location entered by the operator. Austin, TX is preserved in CLI runs and examples as a clearly labeled reference.
+        </li>
+        <li>
+            <strong>Coordinate-Backed Markers</strong>: The interactive map displays lead locations. It uses actual Google Places API latitude and longitude coordinates when available. When coordinates are missing, it places approximate markers based on the searched area.
+        </li>
+        <li>
+            <strong>Generated Site Preview Drawer</strong>: A slide-out preview interface that displays the LLM brand plan and Place Details by loading <code>site-data.json</code> (from <code>/sites/:slug/site-data.json</code>) alongside a live iframe rendering of the generated responsive HTML draft page where practical.
+        </li>
+        <li>
+            <strong>Do Not Call (DNC) Enforcement</strong>: Leads marked with the <code>do_not_call</code> call tracking status disable website drafting/generation controls in the UI and are automatically excluded from bulk selections and generation. DNC restrictions are enforced in both the frontend dashboard and the backend site-generation API.
+        </li>
+        <li>
+            <strong>Bulk Enrichment Chunking</strong>: Lazy Place Details enrichment requests are automatically chunked into batches of up to 25 place IDs per request to optimize Places API quotas and prevent HTTP connection timeouts.
+        </li>
+        <li>
+            <strong>Saved Search Restoration</strong>: Clicking a saved search fetches its history, restores the search configuration (area, scope, categories), and preserves active UI selections. Subsequent pagination ("Load More") continues from the saved <code>queryPlan</code> pagination state.
+        </li>
+        <li>
+            <strong>Honest Search Scope Selection</strong>: The UI supports selecting search detail levels reflecting the honest detail level requested from the Places API:
+            <ul>
+                <li><em>Cheap</em>: Swift search fetching basic contact details.</li>
+                <li><em>Rich</em>: Comprehensive details including ratings, weekday hours, reviews, and photo names.</li>
+            </ul>
+        </li>
+        <li>
+            <strong>Call Notes &amp; CRM Fields</strong>: Operators can update call tracking status, priority levels, assignees, and detailed call notes. Clearing priority, assignee, or call notes fields uses strict null/empty semantics to cleanly update state.
+        </li>
+        <li>
+            <strong>Draft Reviews</strong>: Allows operators to tag generated static website drafts as <code>Needs Review</code>, <code>Approved</code>, or <code>Rejected</code> via dedicated review buttons (saved in the local browser session).
+        </li>
+        <li>
+            <strong>Diagnostics &amp; Provider Status</strong>: The UI lists active site-generation job status (current stage logs, transient retry alerts, diagnostics) and the status of API providers (Google &amp; OpenAI credentials configuration source).
+        </li>
+    </ul>
+
+    <h2>Static Website Output Structure</h2>
+    <p>Generated websites are output to the directory specified by the <code>SITES_OUT</code> environment variable (defaulting to <code>out/sites/</code>):</p>
+    <ul>
+        <li>
+            <strong><code>out/sites/manifest.json</code></strong>: A master catalog containing a list of generated sites. Each entry has:
+            <ul>
+                <li><code>place_id</code>, <code>name</code>, <code>slug</code>, <code>site_dir</code>, <code>site_index</code>, <code>status</code>, and <code>warnings</code>.</li>
+                <li><code>generated_at</code>: The ISO timestamp when this specific draft was generated.</li>
+                <li><code>keep_status</code>: State indicating if the current draft has been kept (<code>kept</code> or <code>not_kept</code>).</li>
+                <li><code>latest_kept_version</code>: Metadata of the latest successfully uploaded ZIP bundle. Includes the storage metadata (provider, bucket, key, etag, size in bytes, SHA-256 hash, list of contained files, and upload timestamp) and the hosting metadata scaffold (provider, status, project name, planned URL, publish source, and customer safe publish required flag).</li>
+                <li><code>kept_versions</code>: An array of historic successfully kept versions.</li>
+            </ul>
+        </li>
+        <li>
+            <strong><code>out/sites/&lt;slug&gt;/index.html</code></strong>: The single-page responsive static website containing the brand-matched styles, copy, Google reviews, photo attributions, and a static booking/team preview section.
+        </li>
+        <li>
+            <strong><code>out/sites/&lt;slug&gt;/site-data.json</code></strong>: A metadata dump containing the raw Places Details and the generated LLM brand plan for auditability.
+        </li>
+        <li>
+            <strong>Public/Internal Boundary:</strong> The public website (<code>index.html</code>) is strictly customer-facing and must not expose developer or pipeline-internal provenance phrases (such as <code>OMP simulation</code>, <code>no API keys used</code>, <code>cached source/data/metadata</code>, <code>offline source</code>, <code>not live Google/OpenAI/Mastra</code>, <code>source_path</code>, <code>api_usage</code>, <code>live_agent_pipeline</code>, <code>simulated_agents</code>, <code>cached local search metadata</code>, <code>cached primary type</code>, <code>cached row</code>, or <code>this simulated page</code>). All diagnostic metadata, place IDs, execution warnings, and raw API responses are kept private and are preserved in <code>site-data.json</code> and server logs.
+        </li>
+    </ul>
+
+    <h2>Media, Reviews &amp; LLM Placement Strategy</h2>
+    <ul>
+        <li>
+            <strong>Google-Only Source Invariant:</strong> Media and review content are sourced exclusively from the official Google Places API (or offline fixtures). No UI scraping, anti-bot bypass, or external social media scraping is used.
+        </li>
+        <li>
+            <strong>OpenAI Key &amp; Model Requirements:</strong> Live site generation requires <code>OPENAI_API_KEY</code>. By default, the live pipeline uses a Mastra-powered agent network, defaulting to <code>openai/gpt-5.4</code> if <code>OPENAI_MODEL</code> is not specified (while <code>OPENAI_MODEL</code> remains an override). Legacy fallback framework selection and legacy agent tracing flags are no longer supported. Offline testing and demo runs can be done via <code>LLM_FIXTURE</code>.
+            Model transport failures such as <code>Cannot connect to API: other side closed</code> are treated as transient inside the Mastra workflow and retried before the job fails. If retries are exhausted, the job response includes stage context and the server writes a redacted diagnostic line with the job ID, place ID, stage, and sanitized error.
+        </li>
+        <li>
+            <strong>Generation Mode &amp; Strategy (<code>SITE_GENERATION_MODE</code>):</strong> Configure the generation engine to scale outbound outreach efficiently.
+            <ul>
+                <li><strong>Reference Draft Mode (<code>SITE_GENERATION_MODE=reference</code>)</strong>: Generates website drafts deterministically from real Google Places metadata (such as name, category, address/location when available, hours, phone, and rating/reviews) and photos. Optimal for high-volume cold prospecting. Incurs zero OpenAI API cost or latency, and does not require an <code>OPENAI_API_KEY</code>.</li>
+                <li><strong>Live Mode (Default)</strong>: Uses the live Mastra-powered agent network (requires <code>OPENAI_API_KEY</code>) to generate premium, fully customized layouts, copy, and visual rationales.</li>
+                <li><strong>OMP Mode (<code>SITE_GENERATION_MODE=omp</code>)</strong>: Production Kubernetes deployments call an internal HTTP OMP worker service via <code>OMP_WORKER_URL</code> and <code>POST /v1/brand-plans</code>. Local development may omit <code>OMP_WORKER_URL</code> to use the legacy subprocess fallback. OMP output is trusted and may include client-side-only scripts, animations, mock booking forms, modals, and Google Maps UI Kit elements; it must not expose server, Node, shell, tool, or subagent execution.</li>
+                <li><strong>Live Mode Provider Switching:</strong> Live mode follows the current provider switching behavior. Ephemeral session OpenAI credentials configured via the settings panel take precedence over process environment variables. Consequently, providing a session OpenAI key allows the operator to switch the generation pipeline from reference mode to live mode (using the Mastra-powered agent network) even if <code>SITE_GENERATION_MODE=reference</code> is configured.</li>
+                <li><strong>Outreach Lifecycle &amp; Upgrades</strong>: Drafts for cold leads should be generated in Reference Draft mode to showcase rapid proof-of-concepts at no cost. Once a prospect demonstrates interest, the operator can switch the environment or temporary provider credentials to Live Mode and trigger a draft regeneration (confirming the prompt in the UI to overwrite/regenerate via <code>force: true</code>) to upgrade the site with custom model-authored copy and visual guides.</li>
+            </ul>
+        </li>
+        <li>
+            <strong>Customer-Safe Handling of Missing Data:</strong> If no photo candidates are available or booking functionality is disabled, agents are instructed to translate these constraints into customer-safe, professional language (e.g., "Photos of our beautiful salon coming soon!" or "Please call us to book your appointment"). If a physical street address is missing or unavailable, the page should omit the specific address block or reference a general location/area; while displaying the address is recommended and used when available, a missing visible street address is not a generation-blocking deterministic audit failure (though core details like the business name must always be displayed). Agents must not refer to offline/cached fixtures, missing developer API keys, or simulated workflows on the public page.
+        </li>
+        <li>
+            <strong>Model-Authored Page Contract:</strong> The LLM must return a complete custom HTML document in <code>page_html</code>, a complete custom stylesheet in <code>page_css</code>, and a <code>design_rationale</code>. The renderer does not synthesize hero/details/reviews/photos/booking template sections; it sanitizes the model document while permitting richer static creative markup such as sanitized inline styles and semantic editorial tags, injects the sanitized stylesheet and CSP, enforces Google Place photo allowlisting, and fails closed when custom page output is missing or incomplete. Live agents load the installed GitHub Taste Skill from <code>/Users/dan/Chamber/.agents/skills/design-taste-frontend/SKILL.md</code> by default (override with <code>SITE_TASTE_SKILL_PATH</code>), using it as the visual rubric while factual discipline, static safety, and photo allowlisting take precedence. If <code>SITE_STYLE_REFERENCE_GUIDE</code> is configured, that user-provided brief is passed to the model as <code>referenceStyleGuide</code> so a reference site can guide visual quality without being hard-coded or copied as a template.
+        </li>
+        <li>
+            <strong>Section-Level Generation Stages:</strong> Live generation now creates explicit section contracts in <code>section-plan</code>, drafts each required section independently in <code>section-drafting</code> (hero, about, services, reviews/proof, gallery, booking preview, and contact/visit), then composes those fragments into one complete <code>page_html</code> document and one unified <code>page_css</code> stylesheet. The composer receives the section class inventory and draft CSS bundle so it can run a unified CSS-system pass before deterministic QA.
+        </li>
+        <li>
+            <strong>Runtime Safety Bounds:</strong> Mutating endpoints require JSON requests and pass same-origin or configured <code>ALLOWED_ORIGINS</code> checks. Search fanout, enrichment batches, active site-generation jobs, retained completed jobs, request body sizes, search-history reads, and call-tracking text fields are bounded to reduce accidental API spend and local resource exhaustion.
+        </li>
+        <li>
+            <strong>LLM Image Inspection:</strong> The site generation pipeline resolves Google Place Photo names into temporary redirect-free URLs (<code>photoUri</code>). These URLs are supplied directly to the LLM/agent via <code>input_image</code> content blocks. The agent inspects the image contents to choose appropriate placements (e.g., <code>hero</code>, <code>gallery</code>, <code>detail</code>, <code>atmosphere</code>) and generates relevant image captions/alt-text for its fully custom page layout.
+        </li>
+    </ul>
+
+    <h2>Static Booking &amp; Team Preview Module</h2>
+    <p>To demonstrate outreach value and prospecting potential, generated nail salon landing pages receive a deterministic customer-facing booking and team preview module (the <code>bookingPreview</code> section). This module is designed to provide the visual experience of an online booking interface without functional backend dependencies:</p>
+    <ul>
+        <li><strong>Service Selection Feel:</strong> Polished cards/chips showcasing common nail salon service categories (e.g., manicures, pedicures).</li>
+        <li><strong>Generic Artist/Team Cards:</strong> Visual cards representing stylized artist profiles. To maintain strict compliance with audit and sanitizer rules, no staff names or specific artist credentials are invented.</li>
+        <li><strong>Preference Chips:</strong> Nonfunctional chips representing broad date/time preferences (e.g., "Morning preference", "Afternoon preference") rather than exact appointment slots or real-time availability.</li>
+        <li><strong>Deterministic Call-to-Action (CTA):</strong>
+            <ul>
+                <li>If the Google Places dataset contains a registered <code>websiteUri</code>, the CTA is rendered as a mock/disabled "Book Online" button (representing how the button would look on their new site) because the static site draft is a proposal to replace their current website.</li>
+                <li>If no website is registered, the CTA is rendered as a visibly disabled, non-functional button using call or confirm language (e.g., "Please Call to Book" or "Website Unavailable").</li>
+            </ul>
+        </li>
+        <li><strong>No Live Backend / Scripts / Forms:</strong> The booking section is purely a static visual preview. In alignment with static-site security rules, no pricing, staff names, exact appointment slots, interactive forms, or client-side scripts are generated.</li>
+    </ul>
+
+    <h2>Secondary Workflow: CLI Interface</h2>
+    <p>The CLI integrates directly with the Google Places API (New) Text Search endpoints. It uses native ESM modules and Node's built-in testing features so the prospecting export path stays lightweight and scriptable.</p>
+    
+    <pre>node bin/local-business-prospector.mjs --area "Austin, TX" --category "nail salon" --category "barber shop" --format csv --out out/leads.csv</pre>
+
+    <h3>CLI Specifications &amp; Defaults</h3>
+    <ul>
+        <li><code>--area</code> (Required) - Geolocation name to prospect (e.g. <code>"Austin, TX"</code>).</li>
+        <li><code>--category</code> - Search category. Defaults to <code>nail salon</code> and <code>barber shop</code>. Can be specified multiple times to search and merge multiple categories.</li>
+        <li><code>--format</code> - Target file output format. Default is <code>csv</code>.</li>
+        <li><code>--out</code> - Output destination file path. Defaults to stdout (or <code>out/leads.csv</code> in standard automation runs).</li>
+        <li><code>--limit</code> - Caps place search results per category at 60 (derived from the Google Places API page-limit structure, yielding up to 20 results per request across a maximum of 3 pages via <code>nextPageToken</code>).</li>
+    </ul>
+
+    <h2>Deduplication &amp; Output Schema</h2>
+    <p>Prospecting across multiple related business categories often yields overlapping places. The application dedupes results using the stable Google Place ID (<code>place_id</code>). When a business appears in multiple searches, its categories are concatenated using <code>"; "</code> (e.g., <code>nail salon; barber shop</code>) so each business occupies exactly one row in the output file.</p>
+
+    <table>
+        <thead>
+            <tr>
+                <th>CSV Column</th>
+                <th>API Mapping Source</th>
+                <th>Type / Format</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><code>category</code></td>
+                <td>Search categories matched</td>
+                <td>String (semicolon-separated for duplicates)</td>
+            </tr>
+            <tr>
+                <td><code>name</code></td>
+                <td><code>displayName.text</code></td>
+                <td>String</td>
+            </tr>
+            <tr>
+                <td><code>has_website</code></td>
+                <td>Computed from <code>websiteUri</code> presence</td>
+                <td>Boolean (<code>true</code> / <code>false</code>)</td>
+            </tr>
+            <tr>
+                <td><code>website</code></td>
+                <td><code>websiteUri</code></td>
+                <td>URL String</td>
+            </tr>
+            <tr>
+                <td><code>phone</code></td>
+                <td><code>nationalPhoneNumber</code></td>
+                <td>String</td>
+            </tr>
+            <tr>
+                <td><code>international_phone</code></td>
+                <td><code>internationalPhoneNumber</code></td>
+                <td>String</td>
+            </tr>
+            <tr>
+                <td><code>address</code></td>
+                <td><code>formattedAddress</code></td>
+                <td>String</td>
+            </tr>
+            <tr>
+                <td><code>rating</code></td>
+                <td><code>rating</code></td>
+                <td>Float (1.0 to 5.0)</td>
+            </tr>
+            <tr>
+                <td><code>user_rating_count</code></td>
+                <td><code>userRatingCount</code></td>
+                <td>Integer</td>
+            </tr>
+            <tr>
+                <td><code>business_status</code></td>
+                <td><code>businessStatus</code></td>
+                <td>String Enum</td>
+            </tr>
+            <tr>
+                <td><code>primary_type</code></td>
+                <td><code>primaryType</code></td>
+                <td>String Enum</td>
+            </tr>
+            <tr>
+                <td><code>google_maps_uri</code></td>
+                <td><code>googleMapsUri</code></td>
+                <td>URL String</td>
+            </tr>
+            <tr>
+                <td><code>place_id</code></td>
+                <td><code>id</code></td>
+                <td>String (Deduplication key)</td>
+            </tr>
+            <tr>
+                <td><code>types</code></td>
+                <td><code>types</code></td>
+                <td>String (comma-separated list)</td>
+            </tr>
+            <tr>
+                <td><code>weekday_hours</code></td>
+                <td><code>regularOpeningHours.weekdayDescriptions</code></td>
+                <td>String (joined by <code>" | "</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h2>Architectural &amp; Operational Contracts</h2>
+    <p>Review the specific support documents and contracts:</p>
+    <ul>
+        <li><strong><a href="testing.html">Testing Contract</a></strong>: Details the behavior testing paradigm using static API fixtures and injected local fetch interfaces to execute completely network-free tests.</li>
+        <li><strong><a href="metrics.html">Metrics &amp; Observability Contract</a></strong>: Outlines why this local-only web UI does not expose a running Prometheus metrics endpoint yet, records future metric options, and details current execution tracing conventions.</li>
+    </ul>
+
+    <h2>Deployment Hardening &amp; Production Operations</h2>
+    <p>This section outlines security hardening, authentication modes, reverse proxy/ingress configuration, persistence directories, metrics, and validation commands for production and Talos Linux Kubernetes hosting.</p>
+    <ul>
+        <li><strong>Container Binding &amp; Routing:</strong> Inside the Docker container, the application defaults to binding to all interfaces (<code>HOST=0.0.0.0</code>) to enable pod routing in a Kubernetes network. Direct, unauthenticated production exposure is unacceptable. We do not rely on loopback binding for authentication; instead, you must configure authentication using <code>AUTH_MODE</code>. Talos deployments must run behind a Kubernetes Service, NetworkPolicy, and Ingress controller with authentication enabled.</li>
+        <li><strong>Authentication Boundaries (<code>AUTH_MODE</code>):</strong> Configure access controls using the following modes:
+            <ul>
+                <li><code>off</code>: Default. Unauthenticated local-dev mode. Restricts binding/access to the loopback interface unless overridden by <code>ALLOW_UNAUTHENTICATED_PUBLIC=true</code>.</li>
+                <li><code>operator-token</code>: Verifies API requests via a Bearer token matching <code>OPERATOR_TOKEN</code>.</li>
+                <li><code>trusted-proxy</code>: Reverse-proxy header trust. Verifies that the incoming <code>X-Auth-Proxy-Secret</code> header matches <code>TRUSTED_PROXY_SECRET</code>. Suitable for Talos Ingress controllers or gateway integrations.</li>
+            </ul>
+        </li>
+        <li><strong>API Provider Credentials &amp; Entry Modes:</strong> Configure API key storage and provisioning using <code>CREDENTIAL_ENTRY_MODE</code>:
+            <ul>
+                <li><code>session</code>: Enables ephemeral server-side session credential entry (returning <code>credentialEntry.mode = 'session'</code> in the status API). Authenticated users can temporarily configure credentials via the <code>POST /api/settings/providers</code> endpoint.</li>
+                <li>(any other value / unset): Default. Ephemeral key entry is disabled (returning <code>credentialEntry.mode = 'disabled'</code> in the status API). API keys are sourced purely from process environment variables (such as <code>GOOGLE_MAPS_API_KEY</code> and <code>OPENAI_API_KEY</code>). This remains the production source of truth (e.g., using Kubernetes Secrets). Mutating credential API endpoints are disabled.</li>
+                <li><em>Security Invariants:</em> Session keys are stored strictly in-memory, never persisted to disk, databases, or logs, and are never stored in browser storage (like <code>localStorage</code> or <code>sessionStorage</code>). Keys are redacted in all API responses to show only the configuration source and the last 4 characters. A server restart instantly clears all session credentials.</li>
+            </ul>
+        </li>
+        <li><strong>Database &amp; Storage Configuration:</strong>
+            <ul>
+                <li><code>SQLITE_DB_PATH</code>: Specifies the path to the persistent SQLite database (e.g. <code>/app/out/local-business-prospector.sqlite</code>). If empty/unset, the server falls back to the legacy JSON file persistence.</li>
+                <li><code>DATA_ROOT</code>: Configures the base directory path for site generation outputs (defaults to <code>/app/out</code>).</li>
+            </ul>
+        </li>
+        <li><strong>Site Generation Engine Mode (<code>SITE_GENERATION_MODE</code>):</strong>
+            <ul>
+                <li><code>reference</code>: Generates website drafts deterministically using the business's real Google Places details and photos, bypassing OpenAI and the Mastra agent network. Ideal for high-volume cold prospecting at zero LLM cost and latency. Defaults to a limit of <code>5</code> concurrent active jobs.</li>
+                <li><code>live</code> (default): Uses the full Mastra-powered agent network (requires <code>OPENAI_API_KEY</code>) to generate premium, fully customized layouts and copy. Used to upgrade drafts once prospects show interest. Defaults to a limit of <code>2</code> concurrent active jobs.</li>
+                <li><code>omp</code>: In production, sends generation to an internal ClusterIP-only OMP worker service configured by <code>OMP_WORKER_URL</code>. If the URL is omitted, local development falls back to the existing OMP subprocess path. The dashboard never exposes the worker URL, token, request IDs, or worker response bodies in provider status.</li>
+            </ul>
+        </li>
+        <li><strong>OMP Worker &amp; Local Subprocess Configuration:</strong> In Kubernetes-hosted OMP mode, configure the dashboard with <code>OMP_WORKER_URL=http://&lt;internal-omp-worker-service&gt;:8788</code> and <code>OMP_WORKER_TOKEN</code> from a Kubernetes Secret. The worker is ClusterIP-only with no public Ingress; OMP provider auth belongs to the worker Secret/PVC, not the dashboard settings UI. The existing <code>OMP_RPC_*</code> options (<code>OMP_RPC_MODEL</code>, <code>OMP_RPC_FALLBACK_MODEL</code>, <code>OMP_RPC_THINKING</code>, <code>OMP_RPC_DISABLE_TOOLS</code>, <code>OMP_RPC_DISABLE_SKILLS</code>, <code>OMP_RPC_AUTO_APPROVE</code>, and <code>OMP_RPC_SKILLS</code>) are forwarded to the worker and also drive the local subprocess fallback. <code>OMP_RPC_COMMAND</code>, <code>OMP_RPC_TRANSPORT</code>, and <code>OMP_RPC_ARGS</code> are local subprocess fallback settings only. <code>OMP_GENERATION_TIMEOUT_MS</code> defaults to <code>900000</code>.</li>
+        <li><strong>Cost Control &amp; Quality Review Configuration:</strong>
+            <ul>
+                <li><strong>Backend Active-Job Concurrency:</strong> Bounded by the active jobs limit. In live mode, this defaults to <code>2</code> concurrent jobs to reduce simultaneous API usage and control token costs. In reference, fixture, and omp modes, where no external LLM API calls are made, the concurrency limit defaults to <code>5</code>.</li>
+                <li><strong>LLM Quality-Review Bypass:</strong> To optimize API token spend, the pipeline skips the LLM quality-review call when the deterministic markup audits successfully pass. To override this default and explicitly force the LLM quality-review call to run, set any of the following environment variables to <code>true</code>: <code>FORCE_LLM_QUALITY_REVIEW</code>, <code>FORCE_QUALITY_REVIEW</code>, or <code>CONSERVATIVE_QUALITY_REVIEW</code>.</li>
+            </ul>
+        </li>
+        <li><strong>Cloudflare Keep Site Configuration &amp; Storage Persistence:</strong>
+            Configure website persistence and draft archiving:
+            <ul>
+                <li><code>CLOUDFLARE_R2_BUCKET</code>: The name of the Cloudflare R2 bucket.</li>
+                <li><code>CLOUDFLARE_R2_ACCESS_KEY_ID</code>: The R2 access key ID credential.</li>
+                <li><code>CLOUDFLARE_R2_SECRET_ACCESS_KEY</code>: The R2 secret access key credential.</li>
+                <li><code>CLOUDFLARE_R2_ACCOUNT_ID</code>: The Cloudflare account ID, used to construct the endpoint URL (<code>https://${CLOUDFLARE_R2_ACCOUNT_ID}.r2.cloudflarestorage.com</code>) if <code>CLOUDFLARE_R2_ENDPOINT</code> is not set.</li>
+                <li><code>CLOUDFLARE_R2_ENDPOINT</code>: The absolute endpoint URL for S3 client compatibility. If set, overrides the derived account ID endpoint.</li>
+                <li><code>CLOUDFLARE_R2_REGION</code>: The endpoint region. Defaults to <code>auto</code>.</li>
+                <li><code>CLOUDFLARE_R2_PREFIX</code>: The object key prefix/directory inside the bucket. Defaults to <code>kept-sites</code>.</li>
+                <li><code>KEEP_SITE_MAX_ZIP_BYTES</code>: The maximum allowed size of the generated draft ZIP archive. Defaults to <code>26214400</code> (25 MiB).</li>
+                <li><code>CLOUDFLARE_PAGES_PROJECT_NAME</code>: Optional Pages project name. Included in the generated hosting metadata scaffold.</li>
+                <li><code>CLOUDFLARE_PAGES_CUSTOMER_BASE_URL</code>: Optional customer-facing base URL for Pages hosting. Used to construct the planned customer URL in hosting metadata.</li>
+                <li><em>Storage &amp; Publishing Boundary:</em> Kept draft sites are packaged as a private ZIP containing all static website files plus <code>site-data.json</code> (which holds raw Place details and LLM plan metadata). This ZIP is intended for developer/pipeline private retention. Hosting deployment metadata is scaffold-only (no actual Pages deployments are executed). The <code>customer_safe_publish_required</code> flag is set to <code>true</code> to note that deployment must publish only the customer-safe public assets, not the private ZIP contents.</li>
+                <li><em>Redaction Invariant:</em> Environment variables containing credentials and endpoints (including <code>CLOUDFLARE_R2_ACCOUNT_ID</code>, <code>CLOUDFLARE_R2_ENDPOINT</code>, <code>CLOUDFLARE_R2_BUCKET</code>, <code>CLOUDFLARE_R2_ACCESS_KEY_ID</code>, <code>CLOUDFLARE_R2_SECRET_ACCESS_KEY</code>, etc.) are automatically redacted from error responses and logs to prevent secret leaks.</li>
+                <li><em>Cloudflare Drop / Wrangler Boundary:</em> There is no separate production hosting product in the Cloudflare docs literally named <code>Cloudflare Drop</code>. The matching static-site features are Cloudflare Pages Direct Upload and dashboard drag-and-drop; the matching agentic feature is Temporary Cloudflare Accounts for AI agents using <code>npx wrangler deploy --temporary</code>. Pages Direct Upload with Wrangler uses <code>npx wrangler pages deploy &lt;PUBLIC_DIR&gt; --project-name=&lt;PROJECT_NAME&gt;</code>, does not support ZIP uploads, and lists 20,000 files plus 25 MiB per file limits. Dashboard drag-and-drop lists 1,000 files plus 25 MiB per file. Temporary Cloudflare Accounts require Wrangler 4.102.0 or later, produce a claim URL, expire after 60 minutes if unclaimed, and are not for production or CI/CD. Do not add runtime Wrangler shell-outs, Pages API deploys, or temporary-account claim flows in this pass.</li>
+            </ul>
+        </li>
+        <li><strong>Pilot Cost Analysis &amp; Storage Footprint:</strong>
+            Persisting drafts has minimal operational cost under pilot volumes (under 100 kept sites/month):
+            <ul>
+                <li>Cloudflare R2 provides a generous free tier of 10 GB-month storage, 1M Class A operations, and 10M Class B operations. Small ZIP drafts will incur no charges or merely pennies.</li>
+                <li>Since Cloudflare Pages hosting is scaffold-only with no API deployments executed, there is no Pages build usage. Future automated Pages deployments should watch the Free plan limit of 500 builds/month and 100 custom domains per Pages project.</li>
+                <li>None of the Cloudflare Pages Direct Upload, dashboard drag-and-drop, Temporary Cloudflare Accounts, or “Drop” mechanisms can replace the cluster-hosted Node dashboard/API because the app needs server routes, auth, SQLite/PVC state, generated-site file storage, and an internal OMP worker.</li>
+                <li>Safe customer publication requires a filtered folder with only public static assets, typically <code>index.html</code> and non-private assets, excluding <code>site-data.json</code>, <code>manifest.json</code>, <code>*-data.json</code>, and private ZIPs. The <code>customer_safe_publish_required</code> flag is the reminder to filter first.</li>
+            </ul>
+        </li>
+        <li><strong>Safer Container Runtime Flags:</strong> Run the container with a restricted runtime configuration:
+            <pre>
+docker run --rm \
+    --read-only \
+    --tmpfs /tmp \
+    --cap-drop=ALL \
+    --security-opt=no-new-privileges:true \
+    --user 1000:1000 \
+    -p 8787:8787 \
+    -e AUTH_MODE="operator-token" \
+    -e OPERATOR_TOKEN="your-secure-token" \
+    -e SQLITE_DB_PATH="/app/out/local-business-prospector.sqlite" \
+    -e GOOGLE_MAPS_API_KEY="your-google-key" \
+    -e OPENAI_API_KEY="your-openai-key" \
+    -v "$(pwd)/out:/app/out" \
+    local-business-prospector</pre>
+        </li>
+        <li><strong>Kubernetes Production Topology &amp; SQLite PVC:</strong> Production runs at <code>https://prospector.danieljcheung.com</code>. Public Ingress routes only to the Node dashboard/API Service. Configure dashboard env with <code>SITE_GENERATION_MODE=omp</code>, <code>OMP_WORKER_URL=http://&lt;internal-omp-worker-service&gt;:8788</code>, <code>OMP_WORKER_TOKEN</code> from a Secret, <code>SQLITE_DB_PATH=/app/out/local-business-prospector.sqlite</code>, <code>SITES_OUT=/app/out/sites</code>, <code>AUTH_MODE=operator-token</code> or <code>trusted-proxy</code>, and <code>ALLOWED_ORIGINS=https://prospector.danieljcheung.com</code>. Mount one ReadWriteOnce PVC at <code>/app/out</code> and run one dashboard writer replica. Global call/lead state is stored by Google <code>place_id</code> in SQLite and overlaid onto saved searches; JSON fallback is local/legacy only.</li>
+        <li><strong>Health &amp; Readiness Probes:</strong> Unauthenticated probes bypass authentication in all modes:
+            <ul>
+                <li><code>/health</code> and <code>/api/health</code> are shallow liveness endpoints returning <code>{ "status": "healthy" }</code>.</li>
+                <li><code>/ready</code> and <code>/api/ready</code> are readiness endpoints. They fail when SQLite is missing/unhealthy, <code>SITES_OUT</code> is not readable/writable, or <code>SITE_GENERATION_MODE=omp</code> requires an OMP worker but <code>OMP_WORKER_URL</code> or worker <code>/healthz</code> fails.</li>
+                <li>Kubernetes should use livenessProbe on <code>/health</code> and readinessProbe on <code>/ready</code>.</li>
+            </ul>
+        </li>
+        <li><strong>Metrics &amp; Telemetry Rationale:</strong> To minimize container footprint and CPU overhead, no Prometheus scraping endpoint is actively exposed. Keep/upload progress and status are observable by polling the API endpoint <code>/api/site-keep-jobs/:jobId</code> (as well as <code>/api/site-jobs/:jobId</code> for generation), reviewing kept metadata inside <code>manifest.json</code>, or checking standard output logs.</li>
+        <li><strong>Validation Commands:</strong>
+            <ul>
+                <li>Verify local server health: <code>curl -f http://127.0.0.1:8787/health</code></li>
+                <li>Validate package integrity, compiler, and tests: <code>npm run validate</code></li>
+                <li>Docker container health status check: <code>docker inspect --format='{{json .State.Health}}' &lt;container-id&gt;</code></li>
+            </ul>
+        </li>
+    </ul>
+
+    <h2>Global Control Plane Documentation</h2>
+    <ul>
+        <li><a href="../../../docs/index.html">Control Plane Dashboard</a></li>
+        <li><a href="../../../docs/repos.html">Repository Catalog</a></li>
+        <li><a href="../../../docs/devloops.html">Development Loops</a></li>
+    </ul>
+
+    <div class="footer">
+        <p>Built for OMP-native agents. Static, hyperlink-navigable, and dependency-free.</p>
+    </div>
+</body>
+</html>

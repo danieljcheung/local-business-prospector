@@ -1,0 +1,51 @@
+{
+  "name": "local-business-prospector",
+  "version": "0.1.0",
+  "description": "Local Google business prospecting tool",
+  "type": "module",
+  "main": "dist/src/prospector.js",
+  "bin": {
+    "local-business-prospector": "./dist/bin/local-business-prospector.js",
+    "local-business-prospector-omp-worker": "./dist/bin/local-business-prospector-omp-worker.js"
+  },
+  "scripts": {
+    "test": "node --test dist/test/**/*.test.js",
+    "validate": "npm run build && npm test",
+    "build:backend": "tsc",
+    "build:ui": "vite build",
+    "build": "npm run build:backend && npm run build:ui",
+    "cli": "node dist/bin/local-business-prospector.js",
+    "web": "node dist/bin/local-business-prospector-web.js",
+    "run": "npm run web",
+    "clean": "rm -rf out/ dist/"
+  },
+  "author": "Dan",
+  "license": "MIT",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1081.0",
+    "@mastra/core": "^1.49.0",
+    "jszip": "^3.10.1",
+    "sharp": "^0.35.3",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@radix-ui/react-slot": "^1.3.0",
+    "@types/node": "^20.11.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "autoprefixer": "^10.4.22",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.23.0",
+    "postcss": "^8.5.10",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "shadcn": "^4.12.0",
+    "tailwind-merge": "^3.6.0",
+    "tailwindcss": "^3.4.18",
+    "tailwindcss-animate": "^1.0.7",
+    "typescript": "^5.3.3",
+    "vite": "^7.2.7"
+  }
+}

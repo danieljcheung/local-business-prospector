@@ -1,0 +1,14 @@
+{
+  "places/place_nail_1/photos/photo_1": {
+    "photoUri": "https://lh3.googleusercontent.com/test-photo-1"
+  },
+  "places/place_nail_1/photos/photo_2": {
+    "photoUri": "https://lh3.googleusercontent.com/test-photo-2"
+  },
+  "places/place_nail_2/photos/photo_1": {
+    "photoUri": "https://lh3.googleusercontent.com/test-photo-3"
+  },
+  "places/place_nail_2/photos/photo_2": {
+    "photoUri": "https://lh3.googleusercontent.com/test-photo-4"
+  }
+}

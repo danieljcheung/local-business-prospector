@@ -1,0 +1,137 @@
+{
+  "place_nail_1": {
+    "id": "place_nail_1",
+    "displayName": { "text": "Austin Nail Spa", "languageCode": "en" },
+    "formattedAddress": "123 Main St, Austin, TX 78701",
+    "location": { "latitude": 30.2672, "longitude": -97.7431 },
+    "googleMapsUri": "https://maps.google.com/?cid=1",
+    "businessStatus": "OPERATIONAL",
+    "primaryType": "nail_salon",
+    "types": ["nail_salon", "beauty_salon", "establishment", "point_of_interest"],
+    "nationalPhoneNumber": "(512) 555-0199",
+    "internationalPhoneNumber": "+1 512-555-0199",
+    "websiteUri": "https://austinnailspa.example.com",
+    "rating": 4.5,
+    "userRatingCount": 120,
+    "regularOpeningHours": {
+      "weekdayDescriptions": [
+        "Monday: 9:00 AM – 7:00 PM",
+        "Tuesday: 9:00 AM – 7:00 PM",
+        "Wednesday: 9:00 AM – 7:00 PM",
+        "Thursday: 9:00 AM – 7:00 PM",
+        "Friday: 9:00 AM – 7:00 PM",
+        "Saturday: 10:00 AM – 6:00 PM",
+        "Sunday: Closed"
+      ]
+    },
+    "reviews": [
+      {
+        "authorAttribution": {
+          "displayName": "Mia R.",
+          "uri": "https://maps.google.com/reviewer/mia"
+        },
+        "rating": 5,
+        "text": { "text": "Meticulous manicure and a calm, welcoming team." },
+        "relativePublishTimeDescription": "2 weeks ago",
+        "googleMapsUri": "https://maps.google.com/review/1"
+      },
+      {
+        "authorAttribution": {
+          "displayName": "Jordan P.",
+          "uri": "https://maps.google.com/reviewer/jordan"
+        },
+        "rating": 4,
+        "text": { "text": "Clean salon, friendly service, and long-lasting polish." },
+        "relativePublishTimeDescription": "a month ago",
+        "googleMapsUri": "https://maps.google.com/review/2"
+      }
+    ],
+    "photos": [
+      {
+        "name": "places/place_nail_1/photos/photo_1",
+        "widthPx": 1600,
+        "heightPx": 1100,
+        "authorAttributions": [
+          { "displayName": "Google Photo One", "uri": "https://maps.google.com/photo-author/1" }
+        ],
+        "googleMapsUri": "https://maps.google.com/photo/1"
+      },
+      {
+        "name": "places/place_nail_1/photos/photo_2",
+        "widthPx": 1400,
+        "heightPx": 1000,
+        "authorAttributions": [
+          { "displayName": "Google Photo Two", "uri": "https://maps.google.com/photo-author/2" }
+        ],
+        "googleMapsUri": "https://maps.google.com/photo/2"
+      }
+    ]
+  },
+  "place_nail_2": {
+    "id": "place_nail_2",
+    "displayName": { "text": "Keep Austin Beautiful Salon", "languageCode": "en" },
+    "formattedAddress": "456 Congress Ave, Austin, TX 78701",
+    "location": { "latitude": 30.2678, "longitude": -97.7420 },
+    "googleMapsUri": "https://maps.google.com/?cid=2",
+    "businessStatus": "OPERATIONAL",
+    "primaryType": "nail_salon",
+    "types": ["nail_salon", "beauty_salon", "establishment", "point_of_interest"],
+    "nationalPhoneNumber": "(512) 555-0200",
+    "internationalPhoneNumber": "+1 512-555-0200",
+    "rating": 4.8,
+    "userRatingCount": 85,
+    "regularOpeningHours": {
+      "weekdayDescriptions": [
+        "Monday: 9:00 AM – 6:00 PM",
+        "Tuesday: 9:00 AM – 6:00 PM",
+        "Wednesday: 9:00 AM – 6:00 PM",
+        "Thursday: 9:00 AM – 6:00 PM",
+        "Friday: 9:00 AM – 6:00 PM",
+        "Saturday: 10:00 AM – 5:00 PM",
+        "Sunday: Closed"
+      ]
+    },
+    "reviews": [
+      {
+        "authorAttribution": {
+          "displayName": "Avery L.",
+          "uri": "https://maps.google.com/reviewer/avery"
+        },
+        "rating": 5,
+        "text": { "text": "Thoughtful service, tidy stations, and careful manicures every visit." },
+        "relativePublishTimeDescription": "3 weeks ago",
+        "googleMapsUri": "https://maps.google.com/review/3"
+      },
+      {
+        "authorAttribution": {
+          "displayName": "Sofia M.",
+          "uri": "https://maps.google.com/reviewer/sofia"
+        },
+        "rating": 5,
+        "text": { "text": "Friendly team and a convenient Congress Avenue location." },
+        "relativePublishTimeDescription": "a month ago",
+        "googleMapsUri": "https://maps.google.com/review/4"
+      }
+    ],
+    "photos": [
+      {
+        "name": "places/place_nail_2/photos/photo_1",
+        "widthPx": 1500,
+        "heightPx": 1000,
+        "authorAttributions": [
+          { "displayName": "Google Photo Three", "uri": "https://maps.google.com/photo-author/3" }
+        ],
+        "googleMapsUri": "https://maps.google.com/photo/3"
+      },
+      {
+        "name": "places/place_nail_2/photos/photo_2",
+        "widthPx": 1200,
+        "heightPx": 900,
+        "authorAttributions": [
+          { "displayName": "Google Photo Four", "uri": "https://maps.google.com/photo-author/4" }
+        ],
+        "googleMapsUri": "https://maps.google.com/photo/4"
+      }
+    ]
+  }
+}

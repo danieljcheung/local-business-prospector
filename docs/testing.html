@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Testing Contract - Local Business Prospector</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            max-width: 800px;
+            margin: 40px auto;
+            padding: 0 20px;
+        }
+        h1, h2, h3 {
+            border-bottom: 1px solid #eaecef;
+            padding-bottom: 0.3em;
+        }
+        a {
+            color: #0366d6;
+            text-decoration: none;
+        }
+        a:hover {
+            text-decoration: underline;
+        }
+        .back-link {
+            display: inline-block;
+            margin-bottom: 20px;
+        }
+        .footer {
+            margin-top: 40px;
+            font-size: 0.85em;
+            color: #586069;
+            border-top: 1px solid #eaecef;
+            padding-top: 20px;
+        }
+        code {
+            background-color: rgba(27,31,35,0.05);
+            padding: 0.2em 0.4em;
+            border-radius: 3px;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+            font-size: 85%;
+        }
+        pre {
+            background-color: #f6f8fa;
+            padding: 16px;
+            border-radius: 3px;
+            overflow: auto;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+            font-size: 85%;
+        }
+    </style>
+</head>
+<body>
+    <a class="back-link" href="index.html">&larr; Back to App Documentation</a>
+    <h1>Testing Contract</h1>
+    <p>The Local Business Prospector uses strictly offline, behavior-based tests. Live Google Places API calls incur financial charges and introduce external network dependencies, so tests exercise the API boundary with static JSON fixtures and injected local fetch handlers.</p>
+
+    <h2>1. Network-Free Integration Tests</h2>
+    <p>Tests must NEVER perform live HTTPS calls to Google Places API endpoints. The client code is structured to allow injecting a custom <code>fetch</code> function or client boundary object, which retrieves responses from static JSON files inside <code>test/fixtures/</code>.</p>
+    
+    <p>Key test scenarios verify the following logic:</p>
+    <ul>
+        <li><strong>CLI Option Parsing:</strong> Correct extraction of <code>--area</code>, multiple <code>--category</code> inputs, custom <code>--limit</code>, and <code>--out</code> paths.</li>
+        <li><strong>API Query Construction:</strong> Valid headers, query payloads, and the presence of the <strong>explicit field mask</strong> in request headers (e.g., <code>X-Goog-FieldMask</code>).</li>
+        <li><strong>Paging Logic:</strong> Resolving up to 3 pages per category using <code>nextPageToken</code> values from fixture response payloads.</li>
+        <li><strong>Deduplication Invariants:</strong> Merging records with matching <code>place_id</code> fields and concatenating their target search categories (separated by <code>"; "</code>).</li>
+        <li><strong>CSV Serialization:</strong> Generating header rows and properly escaping comma-containing fields (like addresses and formatted weekday hours).</li>
+        <li><strong>Error Handlers:</strong> Graceful termination with descriptive output messages when the <code>GOOGLE_MAPS_API_KEY</code> variable is missing or when the API returns standard HTTPS error payloads (400, 401, 403, 500, etc.).</li>
+        <li><strong>Web Server Endpoints:</strong> Launching on an ephemeral port, verifying search inputs normalization, caching business data under a session <code>searchId</code>, serving generated sites, and validating HTTP responses (200, 202, 400, 404, 500).</li>
+        <li><strong>LLM Fixture Mode:</strong> Simulating brand plan generation by retrieving pre-computed model responses from <code>brand-sites.json</code> based on Google Place IDs.</li>
+        <li><strong>Places Details &amp; Photos Fixtures:</strong> Testing Place Details field mask formatting, photo media URL resolution with <code>skipHttpRedirect</code>, and verifying request parameters without exposing API keys.</li>
+        <li><strong>Generated Site Rendering:</strong> Verifying model-authored complete HTML documents, custom stylesheet injection, CSP insertion, photo allowlisting, attribution rendering, and fail-closed behavior when <code>page_html</code>/<code>page_css</code> are missing or only template fragments.</li>
+        <li><strong>HTML Sanitization:</strong> Injecting scripts, event handlers, unsafe URL protocols, refresh metadata, embeds, forms, SVG, untrusted photo sources, and sanitized creative markup such as inline styles, semantic editorial tags, ARIA attributes, and data attributes into mock model output to guarantee generated pages remain expressive, static, and XSS-resistant.</li>
+        <li><strong>Agent-Client Input Item Shape:</strong> Asserting that input parameter payloads mapped from the normalized business details to the Mastra-powered agent network conform to the expected brand plan schema.</li>
+        <li><strong>Injected Workflow Simulation:</strong> Verifying the behavior of the client under simulated network execution conditions by injecting custom workflow run functions to assert success responses, progress callbacks, and error path handling.</li>
+        <li><strong>createLlmClient Selection:</strong> Asserting that <code>createLlmClient(env)</code> routes to <code>FixtureBrandClient</code> when <code>LLM_FIXTURE</code> is set, and live <code>MastraBrandClient</code> when live generation is active (defaulting to <code>openai/gpt-5.4</code> but respecting <code>OPENAI_MODEL</code> as an override).</li>
+        <li><strong>OMP Worker Client Contract:</strong> Tests use an injected fake <code>fetchFn</code> for <code>OmpWorkerBrandClient</code>. They assert <code>POST /v1/brand-plans</code>, nested <code>brandPlan</code> response validation, bearer-token headers, redacted worker failures, timeout handling, and no real OMP worker calls.</li>
+        <li><strong>Production Readiness:</strong> Web-server tests cover shallow <code>/health</code>/<code>/api/health</code>, production <code>/ready</code>/<code>/api/ready</code>, SQLite health, output directory access, and OMP worker <code>/healthz</code> success/failure without leaking <code>OMP_WORKER_URL</code> or <code>OMP_WORKER_TOKEN</code>.</li>
+        <li><strong>Global Lead State:</strong> SQLite tests verify global call tracking by Google <code>place_id</code>, migration from search-scoped <code>call_tracking</code>, overlays on saved searches, and active-session propagation for duplicate businesses.</li>
+        <li><strong>Taste Skill Prompt Loading:</strong> Verifying live agent instructions load the installed GitHub Taste Skill from <code>SITE_TASTE_SKILL_PATH</code> or the default Chamber skill path while keeping local-business factual discipline, static safety, and Google-photo allowlisting as stronger constraints.</li>
+        <li><strong>No Live OpenAI Calls:</strong> Ensuring that all test suites execute with absolute network isolation and execute no live HTTPS calls to OpenAI API endpoints.</li>
+        <li><strong>Network-Free Keep Site &amp; R2 Persistence:</strong> Verification of website packaging, metadata updates, and upload logic is entirely network-free:
+            <ul>
+                <li>Tests use an injected fake <code>R2Uploader</code> to capture bucket, key, content type, metadata, and ZIP payload buffer, verifying they match the expected format without issuing any real network calls to Cloudflare.</li>
+                <li>ZIP file verification loads the generated buffer using a local ZIP library (such as JSZip) to assert that <code>index.html</code>, <code>site-data.json</code>, and nested assets are correctly preserved.</li>
+                <li>Idempotency and update boundaries are verified by asserting that subsequent keep requests for the same generated timestamp do not trigger duplicate uploads, and validation errors (e.g., missing configurations, invalid slugs, oversized bundles, or unsupported symlinks) fail safely and leave the manifest un-mutated.</li>
+                <li>Cloudflare Pages Direct Upload, dashboard drag-and-drop, Temporary Cloudflare Accounts, <code>npx wrangler pages deploy &lt;PUBLIC_DIR&gt; --project-name=&lt;PROJECT_NAME&gt;</code>, and <code>npx wrangler deploy --temporary</code> are documented as deployment boundaries only. Tests must not invoke live Wrangler, Pages, Temporary Account, or “Drop” flows.</li>
+            </ul>
+        </li>
+    </ul>
+
+    <h2>2. Running Local Tests</h2>
+    <p>Tests are implemented using the built-in Node.js test runner (<code>node:test</code>) with fixture data and injected clients. Run tests via the command line:</p>
+    <pre>npm test</pre>
+
+    <h2>3. Fixtures Catalog</h2>
+    <p>To support entirely offline development and CI validation, the application catalogs the following mock datasets under <code>test/fixtures/</code>:</p>
+    <ul>
+        <li>
+            <strong><code>places.json</code></strong>: Keyed by Text Search query string (e.g. <code>"nail salon in Austin, TX"</code>). Contains places lists and page tokens.
+        </li>
+        <li>
+            <strong><code>place-details.json</code></strong>: Keyed by stable Google Place ID. Contains address, reviews, photo names, and hours data.
+        </li>
+        <li>
+            <strong><code>photo-media.json</code></strong>: Keyed by Google photo resource name. Returns mock redirect-free HTTP photo URLs.
+        </li>
+        <li>
+            <strong><code>brand-sites.json</code></strong>: Keyed by Google Place ID. Contains structured LLM mock responses matching the brand JSON schema (voice, palette, services, photo plan, booking details).
+        </li>
+    </ul>
+    <div class="footer">
+        <p>Built for OMP-native agents. Static, hyperlink-navigable, and dependency-free.</p>
+    </div>
+</body>
+</html>
