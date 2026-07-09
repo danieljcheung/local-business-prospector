@@ -644,11 +644,7 @@ test('static frontend UI source strings for filters, bulk actions, and readiness
     'Keep Site',
     'Keep New Draft',
     '/api/site-keep-jobs/',
-    '/keep',
-    'OMP runtime',
-    'Worker Service',
-    'OMP worker auth',
-    'OMP transport'
+    '/keep'
   ];
 
   for (const s of newContractStrings) {
@@ -3949,6 +3945,110 @@ test('web server: SQLite global lead persistence and active-session propagation 
       fsSync.unlinkSync(tmpDbPath);
     }
     await fs.rm(outputDir, { recursive: true, force: true });
+  }
+});
+
+
+test('static frontend UI does not expose Provider Setup or API Status UI surfaces', async () => {
+  const appPath = path.join(projectRoot, 'web', 'src', 'App.tsx');
+  assert.ok(fsSync.existsSync(appPath), 'App.tsx should exist');
+
+  const content = await fs.readFile(appPath, 'utf8');
+
+  const forbiddenStrings = [
+    'Provider Setup',
+    'API Status',
+    'Configure provider',
+    'Google Places API status',
+    'OpenAI API status',
+    'OMP runtime',
+    'Worker Service',
+    'OMP worker auth',
+    'OMP transport'
+  ];
+
+  for (const s of forbiddenStrings) {
+    assert.ok(
+      !content.includes(s),
+      `Frontend source code must not contain provider setup/status UI string or related setting label: "${s}"`
+    );
+  }
+});
+
+test('auth middleware: search and dashboard API calls do not require Authorization header when deployment auth is delegated to Cloudflare Access', async () => {
+  const env = {
+    AUTH_MODE: 'trusted-proxy',
+    TRUSTED_PROXY_SECRET: 'cloudflare-access-secret'
+  };
+
+  const server = createWebServer({ env });
+  const baseUrl = await listen(server);
+
+  try {
+    // 1. Without proxy headers, access is rejected with 401
+    const res1 = await fetch(`${baseUrl}/api/searches`);
+    assert.strictEqual(res1.status, 401);
+
+    // 2. With proxy headers but without Authorization header, it succeeds (200)
+    const res2 = await fetch(`${baseUrl}/api/searches`, {
+      headers: {
+        'X-Auth-Proxy-Secret': 'cloudflare-access-secret',
+        'X-Forwarded-User': 'cloudflare-access-user'
+      }
+    });
+    assert.strictEqual(res2.status, 200);
+
+    // 3. Verify health and readiness checks bypass auth entirely (200)
+    const res3 = await fetch(`${baseUrl}/api/health`);
+    assert.strictEqual(res3.status, 200);
+  } finally {
+    await close(server);
+  }
+});
+
+test('auth middleware: cloudflare-access auth mode', async () => {
+  const env = {
+    AUTH_MODE: 'cloudflare-access'
+  };
+
+  const server = createWebServer({ env });
+  const baseUrl = await listen(server);
+
+  try {
+    // 1. Without Access headers, access is rejected with 401
+    const res1 = await fetch(`${baseUrl}/api/searches`);
+    assert.strictEqual(res1.status, 401);
+
+    // 2. With missing email header, access is rejected with 401
+    const res2a = await fetch(`${baseUrl}/api/searches`, {
+      headers: {
+        'cf-access-jwt-assertion': 'some-jwt-token'
+      }
+    });
+    assert.strictEqual(res2a.status, 401);
+
+    // 3. With missing jwt header, access is rejected with 401
+    const res2b = await fetch(`${baseUrl}/api/searches`, {
+      headers: {
+        'cf-access-authenticated-user-email': 'user@example.com'
+      }
+    });
+    assert.strictEqual(res2b.status, 401);
+
+    // 4. With standard Cloudflare Access headers and no Authorization, it succeeds (200)
+    const res3 = await fetch(`${baseUrl}/api/searches`, {
+      headers: {
+        'cf-access-authenticated-user-email': 'user@example.com',
+        'cf-access-jwt-assertion': 'some-jwt-token'
+      }
+    });
+    assert.strictEqual(res3.status, 200);
+
+    // 5. Verify health check bypasses auth entirely (200)
+    const res4 = await fetch(`${baseUrl}/api/health`);
+    assert.strictEqual(res4.status, 200);
+  } finally {
+    await close(server);
   }
 });
 

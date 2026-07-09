@@ -1829,3 +1829,268 @@ test('sectionDraftingStep drafts sections sequentially', async () => {
   }
 });
 
+
+test('renderBusinessSite in OMP/trusted mode fills empty/missing img src attributes with allowed photo candidates', () => {
+  const customBrand = {
+    voice: 'omp',
+    palette: validBrand.palette,
+    hero: validBrand.hero,
+    services: [],
+    about: validBrand.about,
+    reviewsIntro: '',
+    photosIntro: '',
+    photoPlan: [],
+    booking: validBrand.booking,
+    html: '',
+    css: '',
+    page_html: `
+      <!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <title>OMP Fill Images</title>
+        </head>
+        <body>
+          <main>
+            <img id="img1" data-photo-id="photo_2" src="">
+            <img id="img2" src="">
+            <img id="img3" data-photo-id="photo_1">
+            <img id="img4" src="https://example.com/already-present.jpg">
+          </main>
+        </body>
+      </html>
+    `,
+    page_css: 'body { background: #fff; }',
+    page_js: '',
+    trustedOmpOutput: true,
+    design_rationale: 'OMP custom layout rationale'
+  };
+
+  const fakeCandidates = [
+    {
+      photoId: 'photo_1',
+      src: 'https://lh3.googleusercontent.com/allowed-photo-1',
+      widthPx: 800,
+      heightPx: 600,
+      authorAttributions: [],
+      googleMapsUri: ''
+    },
+    {
+      photoId: 'photo_2',
+      src: 'https://lh3.googleusercontent.com/allowed-photo-2',
+      widthPx: 800,
+      heightPx: 600,
+      authorAttributions: [],
+      googleMapsUri: ''
+    }
+  ];
+
+  const html = renderBusinessSite({
+    business: {
+      name: 'Custom OMP Biz',
+      reviews: [],
+      photoCandidates: fakeCandidates,
+      photoPlan: [],
+      weekday_hours: ''
+    } as unknown as MergedBusiness,
+    brand: customBrand
+  });
+
+  // Verify img1 matches photo_2 because data-photo-id="photo_2"
+  assert.ok(html.includes('id="img1"') && html.includes('data-photo-id="photo_2"') && html.includes('src="https://lh3.googleusercontent.com/allowed-photo-2"'), 'img1 should match photo_2');
+
+  // Verify img2 uses sequential candidate because it has no data-photo-id and missing src.
+  assert.ok(html.includes('id="img2"') && html.includes('src="https://lh3.googleusercontent.com/allowed-photo-1"'), 'img2 should fall back to first photo sequentially');
+
+  // Verify img3 matches photo_1 because data-photo-id="photo_1"
+  assert.ok(html.includes('id="img3"') && html.includes('data-photo-id="photo_1"') && html.includes('src="https://lh3.googleusercontent.com/allowed-photo-1"'), 'img3 should match photo_1');
+
+  // Verify img4 keeps its original src
+  assert.ok(html.includes('id="img4"') && html.includes('src="https://example.com/already-present.jpg"'), 'img4 should keep already present src');
+
+});
+
+test('renderBusinessSite in OMP/trusted mode normalizes malformed JS identifier escapes', () => {
+  const customBrand = {
+    voice: 'omp',
+    palette: validBrand.palette,
+    hero: validBrand.hero,
+    services: [],
+    about: validBrand.about,
+    reviewsIntro: '',
+    photosIntro: '',
+    photoPlan: [],
+    booking: validBrand.booking,
+    html: '',
+    css: '',
+    page_html: `
+      <!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <title>OMP JS Escapes</title>
+        </head>
+        <body>
+          <h1>Hello</h1>
+        </body>
+      </html>
+    `,
+    page_css: 'body { background: #fff; }',
+    page_js: '=>{\\const c = 42; \\let x = 10; \\document.getElementById("test"); console.log("hello \\n world"); const pattern = /\\bword\\b/; }',
+    trustedOmpOutput: true,
+    design_rationale: 'OMP custom layout rationale'
+  };
+
+  const html = renderBusinessSite({
+    business: {
+      name: 'Custom OMP Biz',
+      reviews: [],
+      photoCandidates: [],
+      photoPlan: [],
+      weekday_hours: ''
+    } as unknown as MergedBusiness,
+    brand: customBrand
+  });
+
+  // Verify normalizations: \const -> const, \let -> let, \document -> document
+  assert.ok(html.includes('=>{const c = 42; let x = 10; document.getElementById("test");'), 'Should normalize malformed identifier escapes');
+  // Verify standard escape sequences are preserved: \n should remain \n, \b should remain \b
+  assert.ok(html.includes('hello \\n world'), 'Should preserve standard string escape sequences');
+  assert.ok(html.includes('/\\bword\\b/'), 'Should preserve regex escape sequences');
+});
+
+test('renderBusinessSite in OMP/trusted mode rejects script tags in page_js even with malformed escapes', () => {
+  const customBrand = {
+    voice: 'omp',
+    palette: validBrand.palette,
+    hero: validBrand.hero,
+    services: [],
+    about: validBrand.about,
+    reviewsIntro: '',
+    photosIntro: '',
+    photoPlan: [],
+    booking: validBrand.booking,
+    html: '',
+    css: '',
+    page_html: `
+      <!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <title>OMP JS Reject Scripts</title>
+        </head>
+        <body>
+          <h1>Hello</h1>
+        </body>
+      </html>
+    `,
+    page_css: 'body { background: #fff; }',
+    page_js: 'console.log("hello"); <sc\\ript>alert(1)</script>',
+    trustedOmpOutput: true,
+    design_rationale: 'OMP custom layout rationale'
+  };
+
+  assert.throws(() => {
+    renderBusinessSite({
+      business: {
+        name: 'Custom OMP Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand
+    });
+  }, /page_js must be plain JavaScript and cannot contain <script> or <\/script> tags\./);
+});
+
+
+test('renderBusinessSite in OMP/trusted mode output includes usable photo src attributes and executable interaction JS', () => {
+  const customBrand = {
+    voice: 'omp',
+    palette: validBrand.palette,
+    hero: validBrand.hero,
+    services: [],
+    about: validBrand.about,
+    reviewsIntro: '',
+    photosIntro: '',
+    photoPlan: [],
+    booking: validBrand.booking,
+    html: '',
+    css: '',
+    page_html: `
+      <!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <title>OMP Output Test</title>
+        </head>
+        <body>
+          <main>
+            <img id="biz-photo-1" src="">
+            <img id="biz-photo-2" src="">
+          </main>
+        </body>
+      </html>
+    `,
+    page_css: 'body { background: #fff; }',
+    page_js: 'const element = document.getElementById("biz-photo-1"); \\let value = 10; \\const action = () => { console.log(value); };',
+    trustedOmpOutput: true,
+    design_rationale: 'OMP custom layout rationale'
+  };
+
+  const fakeCandidates = [
+    {
+      photoId: 'photo_1',
+      src: 'https://lh3.googleusercontent.com/photo-1-url',
+      widthPx: 800,
+      heightPx: 600,
+      authorAttributions: [],
+      googleMapsUri: ''
+    },
+    {
+      photoId: 'photo_2',
+      src: 'https://lh3.googleusercontent.com/photo-2-url',
+      widthPx: 800,
+      heightPx: 600,
+      authorAttributions: [],
+      googleMapsUri: ''
+    }
+  ];
+
+  const html = renderBusinessSite({
+    business: {
+      name: 'OMP Biz Test',
+      reviews: [],
+      photoCandidates: fakeCandidates,
+      photoPlan: [],
+      weekday_hours: ''
+    } as unknown as MergedBusiness,
+    brand: customBrand
+  });
+
+  // 1. Verify photo src attributes are not empty and are set to usable candidate urls
+  assert.ok(html.includes('id="biz-photo-1"'), 'Should contain first photo element');
+  assert.ok(html.includes('src="https://lh3.googleusercontent.com/photo-1-url"'), 'First photo should have correct src');
+  assert.ok(html.includes('id="biz-photo-2"'), 'Should contain second photo element');
+  assert.ok(html.includes('src="https://lh3.googleusercontent.com/photo-2-url"'), 'Second photo should fall back sequentially');
+
+  // 2. Extract and verify page_js is injected and normalized to executable JS
+  const scriptRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  let pageJsScript = '';
+  while ((match = scriptRegex.exec(html)) !== null) {
+    if (match[1].includes('document.getElementById("biz-photo-1")') || match[1].includes('let value = 10')) {
+      pageJsScript = match[1];
+    }
+  }
+
+  assert.ok(pageJsScript, 'Should find normalized page_js inside a script tag');
+  assert.ok(!pageJsScript.includes('\\let'), 'Backslashes in front of JS keywords must be normalized');
+
+  // 3. Verify the script is syntactically valid and executable
+  assert.doesNotThrow(() => {
+    new Function(pageJsScript);
+  }, 'The generated script should execute/parse without syntax errors');
+});
+

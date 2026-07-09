@@ -131,45 +131,6 @@ export interface SavedSearch {
     custom?: boolean;
   } | null;
 }
-export interface ProviderSettingsStatus {
-  credentialEntry: {
-    enabled: boolean;
-    mode: string;
-  };
-  google: {
-    configured: boolean;
-    source: 'environment' | 'session' | 'missing';
-    last4?: string;
-  };
-  openai: {
-    configured: boolean;
-    source: 'environment' | 'session' | 'missing';
-    last4?: string;
-    model?: string;
-  };
-  generation?: {
-    mode: string;
-    provider: string;
-    model?: string;
-    fallbackModel?: string;
-    runtime?: 'worker' | 'subprocess';
-    workerConfigured?: boolean;
-    workerAuthConfigured?: boolean;
-    transport?: string;
-    toolsEnabled?: boolean;
-    skills?: string | null;
-    autoApprove?: boolean;
-    thinking?: string;
-  };
-}
-
-export interface SavePayload {
-  googleMapsApiKey?: string;
-  openAiApiKey?: string;
-  openAiModel?: string;
-  google?: { apiKey: string };
-  openai?: { apiKey?: string; model?: string };
-}
 
 import React, { useState, useEffect } from 'react'
 import {
@@ -192,7 +153,6 @@ import {
   History,
   Bell,
   Map,
-  Settings,
   Layers,
   LayoutDashboard
 } from 'lucide-react'
@@ -259,7 +219,7 @@ export default function App() {
   // Search Form State
   const [area, setArea] = useState<string>('')
   // Polished Dashboard States
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'find_leads' | 'saved_searches' | 'settings'>('dashboard')
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'find_leads' | 'saved_searches'>('dashboard')
   const [activeProspectId, setActiveProspectId] = useState<string | null>(null)
 
   const [presetNailSalons, setPresetNailSalons] = useState<boolean>(true)
@@ -405,105 +365,10 @@ export default function App() {
     }
   }, [searchId])
 
-  // Provider Settings States
-  const [providerStatus, setProviderStatus] = useState<ProviderSettingsStatus | null>(null)
-  const [googleKeyInput, setGoogleKeyInput] = useState<string>('')
-  const [openaiKeyInput, setOpenaiKeyInput] = useState<string>('')
-  const [openaiModelInput, setOpenaiModelInput] = useState<string>('')
-  const [savingKeys, setSavingKeys] = useState<boolean>(false)
-  const [clearingKeys, setClearingKeys] = useState<Record<string, boolean>>({})
-
-  const fetchProviderStatus = async () => {
-    try {
-      const res = await fetch('/api/settings/providers')
-      if (res.ok) {
-        const data = await res.json() as ProviderSettingsStatus
-        setProviderStatus(data)
-        if (data?.openai?.model && !openaiModelInput) {
-          setOpenaiModelInput(data.openai.model)
-        }
-      }
-    } catch (err) {
-      console.error('Failed to fetch provider status:', err)
-    }
-  }
-
-  const handleSaveProviders = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSavingKeys(true)
-    try {
-      const payload: SavePayload = {}
-      if (googleKeyInput.trim()) {
-        payload.googleMapsApiKey = googleKeyInput.trim()
-        payload.google = { apiKey: googleKeyInput.trim() }
-      }
-      if (openaiKeyInput.trim()) {
-        payload.openAiApiKey = openaiKeyInput.trim()
-        payload.openai = {
-          apiKey: openaiKeyInput.trim(),
-          ...(openaiModelInput.trim() ? { model: openaiModelInput.trim() } : {})
-        }
-      } else if (openaiModelInput.trim()) {
-        payload.openAiModel = openaiModelInput.trim()
-        payload.openai = { model: openaiModelInput.trim() }
-      }
-
-      const res = await fetch('/api/settings/providers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      })
-
-      if (res.ok) {
-        setGoogleKeyInput('')
-        setOpenaiKeyInput('')
-        setGlobalStatus({ text: 'Provider session keys saved successfully.', type: 'success' })
-        await fetchProviderStatus()
-      } else {
-        const errData = await res.json().catch(() => ({})) as Record<string, unknown>
-        const errorText = typeof errData.error === 'string' ? errData.error : 'Failed to save provider session keys.'
-        setGlobalStatus({ text: errorText, type: 'error' })
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      setGlobalStatus({ text: errMsg || 'Error saving provider session keys.', type: 'error' })
-    } finally {
-      setSavingKeys(false)
-    }
-  }
-
-  const handleClearProvider = async (provider: 'google' | 'openai' | 'session') => {
-    setClearingKeys(prev => ({ ...prev, [provider]: true }))
-    try {
-      const res = await fetch(`/api/settings/providers/${provider}`, {
-        method: 'DELETE'
-      })
-      if (res.ok) {
-        setGlobalStatus({
-          text: provider === 'session'
-            ? 'All provider session keys cleared.'
-            : `${provider === 'google' ? 'Google Places' : 'OpenAI'} session key cleared.`,
-          type: 'success'
-        })
-        await fetchProviderStatus()
-      } else {
-        const errData = await res.json().catch(() => ({})) as Record<string, unknown>
-        const errorText = typeof errData.error === 'string' ? errData.error : `Failed to clear ${provider} session keys.`
-        setGlobalStatus({ text: errorText, type: 'error' })
-      }
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      setGlobalStatus({ text: errMsg || `Error clearing ${provider} session keys.`, type: 'error' })
-    } finally {
-      setClearingKeys(prev => ({ ...prev, [provider]: false }))
-    }
-  }
-
   // Fetch already generated sites and saved searches on mount
   useEffect(() => {
     fetchGeneratedSites()
     fetchSavedSearches()
-    fetchProviderStatus()
   }, [])
 
   const fetchGeneratedSites = async () => {
@@ -1730,61 +1595,7 @@ export default function App() {
               )}
             </button>
 
-            <button
-              onClick={() => setActiveTab('settings')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
-                activeTab === 'settings'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-              }`}
-            >
-              <Settings className="h-4 w-4" />
-              <span>Provider Setup</span>
-              {providerStatus && (
-                <span className={`ml-auto h-2 w-2 rounded-full ${
-                  providerStatus.google.configured && providerStatus.openai.configured
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500'
-                }`} />
-              )}
-            </button>
           </nav>
-        </div>
-
-        {/* Provider/API Status Card */}
-        <div className="bg-[#131b2e] border border-slate-800 rounded-xl p-3.5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider bg-indigo-950 px-2 py-0.5 rounded border border-indigo-900">
-              API Status
-            </span>
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-400 font-medium">Google Places:</span>
-              <span className={`font-semibold ${providerStatus?.google.configured ? 'text-emerald-400' : 'text-amber-405'}`}>
-                {providerStatus ? (providerStatus.google.configured ? 'Configured' : 'Missing') : 'Loading...'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-400 font-medium">OpenAI LLM:</span>
-              <span className={`font-semibold ${providerStatus?.openai.configured ? 'text-emerald-400' : 'text-amber-405'}`}>
-                {providerStatus ? (providerStatus.openai.configured ? 'Configured' : 'Missing') : 'Loading...'}
-              </span>
-            </div>
-            {(providerStatus?.generation?.model || providerStatus?.openai.model) && (
-              <div className="text-[9px] text-slate-500 truncate" title={providerStatus?.generation?.provider === 'omp' ? `OMP Model: ${providerStatus.generation.model}${providerStatus.generation.fallbackModel ? ` (fallback: ${providerStatus.generation.fallbackModel})` : ''}` : undefined}>
-                {providerStatus?.generation?.provider === 'omp' ? (
-                  `OMP Model: ${providerStatus.generation.model}${providerStatus.generation.fallbackModel ? ` (fallback: ${providerStatus.generation.fallbackModel})` : ''}`
-                ) : (
-                  `Model: ${providerStatus?.generation?.model || providerStatus?.openai.model}`
-                )}
-              </div>
-            )}
-          </div>
-          <div className="w-full flex items-center justify-between text-[10px] text-slate-500 font-medium pt-1 border-t border-slate-800/60">
-            <span>Mode: {providerStatus?.credentialEntry.mode || 'unknown'}</span>
-            <span className="text-indigo-450 hover:underline cursor-pointer" onClick={() => setActiveTab('settings')}>Configure</span>
-          </div>
         </div>
       </aside>
 
@@ -1899,13 +1710,6 @@ export default function App() {
               </div>
             )}
 
-            <div
-              onClick={() => setActiveTab('settings')}
-              className="h-9 w-9 bg-indigo-600 rounded-lg flex items-center justify-center font-bold text-white text-sm shadow cursor-pointer hover:bg-indigo-700 transition-colors"
-              title="Provider Setup"
-            >
-              AM
-            </div>
           </div>
         </header>
 
@@ -1936,14 +1740,6 @@ export default function App() {
               className="text-xs flex-1"
             >
               Searches
-            </Button>
-            <Button
-              onClick={() => setActiveTab('settings')}
-              variant={activeTab === 'settings' ? 'default' : 'ghost'}
-              size="sm"
-              className="text-xs flex-1"
-            >
-              Setup
             </Button>
           </div>
 
@@ -3600,181 +3396,6 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'settings' && (
-            <div className="max-w-2xl mx-auto">
-              <Card className="bg-slate-900 border-slate-800 shadow-sm">
-                <CardHeader className="pb-4 border-b border-slate-800">
-                  <CardTitle className="text-lg font-bold flex items-center gap-2 text-white">
-                    <Settings className="h-5 w-5 text-indigo-500" /> Provider Setup
-                  </CardTitle>
-                  <CardDescription className="text-xs text-slate-400">
-                    Configure API keys for Google Places and OpenAI. Active keys are held in temporary server session cache.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="p-6 space-y-6">
-                  {/* Provider status summary */}
-                  <div className="grid grid-cols-2 gap-4">
-                    {/* Google Places status */}
-                    <div className="flex flex-col gap-1.5 border border-slate-800 p-3 rounded-xl bg-slate-950">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-200">Google Places API</span>
-                        {providerStatus ? (
-                          <Badge
-                            className={`text-[9px] py-0 px-1.5 font-semibold ${
-                              providerStatus.google.configured
-                                ? 'bg-emerald-950 text-emerald-300 border-emerald-900'
-                                : 'bg-slate-900 text-slate-400 border-slate-800'
-                            }`}
-                          >
-                            {providerStatus.google.configured ? 'Configured' : 'Missing'}
-                          </Badge>
-                        ) : (
-                          <span className="text-[10px] text-slate-500">Loading...</span>
-                        )}
-                      </div>
-                      {providerStatus?.google.configured && providerStatus.google.last4 && (
-                        <div className="text-[10px] text-slate-500 flex items-center justify-between mt-1">
-                          <span>Ending: •••• {providerStatus.google.last4} ({providerStatus.google.source})</span>
-                          {providerStatus.google.source === 'session' && (
-                            <button
-                              type="button"
-                              disabled={clearingKeys['google']}
-                              onClick={() => handleClearProvider('google')}
-                              className="text-[10px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
-                            >
-                              {clearingKeys['google'] ? 'Clearing...' : 'Clear'}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* OpenAI status */}
-                    <div className="flex flex-col gap-1.5 border border-slate-800 p-3 rounded-xl bg-slate-950">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-200">OpenAI API / LLM</span>
-                        {providerStatus ? (
-                          <Badge
-                            className={`text-[9px] py-0 px-1.5 font-semibold ${
-                              providerStatus.openai.configured
-                                ? 'bg-emerald-950 text-emerald-300 border-emerald-900'
-                                : 'bg-slate-900 text-slate-400 border-slate-800'
-                            }`}
-                          >
-                            {providerStatus.openai.configured ? 'Configured' : 'Missing'}
-                          </Badge>
-                        ) : (
-                          <span className="text-[10px] text-slate-500">Loading...</span>
-                        )}
-                      </div>
-                      {providerStatus?.openai.configured && (
-                        <div className="text-[10px] text-slate-500 space-y-0.5 mt-1">
-                          {providerStatus.openai.last4 && (
-                            <div className="flex items-center justify-between">
-                              <span>Ending: •••• {providerStatus.openai.last4} ({providerStatus.openai.source})</span>
-                              {providerStatus.openai.source === 'session' && (
-                                <button
-                                  type="button"
-                                  disabled={clearingKeys['openai']}
-                                  onClick={() => handleClearProvider('openai')}
-                                  className="text-[10px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
-                                >
-                                  {clearingKeys['openai'] ? 'Clearing...' : 'Clear'}
-                                </button>
-                              )}
-                            </div>
-                          )}
-                          {providerStatus.openai.model && (
-                            <div className="text-slate-400">Active Model: {providerStatus.openai.model}</div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {providerStatus?.generation?.provider === 'omp' && providerStatus.generation.model && (
-                    <div className="text-[10px] text-indigo-300 border border-indigo-900/60 bg-indigo-950/40 rounded-xl p-3 space-y-1">
-                      <div>OMP generation model: {providerStatus.generation.model}</div>
-                      <div>OMP runtime: {providerStatus.generation.runtime === 'worker' ? 'Worker Service' : 'Local subprocess'}</div>
-                      <div>OMP worker: {providerStatus.generation.workerConfigured ? 'Configured' : 'Missing'}</div>
-                      {providerStatus.generation.runtime === 'worker' && (
-                        <div>OMP worker auth: {providerStatus.generation.workerAuthConfigured ? 'Configured' : 'Missing'}</div>
-                      )}
-                      {providerStatus.generation.runtime === 'worker' && (
-                        <div>OMP transport: HTTP</div>
-                      )}
-                      {providerStatus.generation.fallbackModel && (
-                        <div>OMP fallback model: {providerStatus.generation.fallbackModel}</div>
-                      )}
-                    </div>
-                  )}
-
-                  {providerStatus?.credentialEntry.enabled ? (
-                    <form onSubmit={handleSaveProviders} className="space-y-4">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="google-key-input" className="text-slate-400 text-xs font-semibold">Google Places API Key</Label>
-                        <Input
-                          id="google-key-input"
-                          type="password"
-                          placeholder="Paste API key (starts with AIza...)"
-                          value={googleKeyInput}
-                          onChange={(e) => setGoogleKeyInput(e.target.value)}
-                          className="bg-slate-950 border-slate-800 text-slate-100 placeholder-slate-655 text-xs h-9 focus:border-indigo-500"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label htmlFor="openai-key-input" className="text-slate-400 text-xs font-semibold">OpenAI API Key (Optional)</Label>
-                        <Input
-                          id="openai-key-input"
-                          type="password"
-                          placeholder="Paste API key (starts with sk-...)"
-                          value={openaiKeyInput}
-                          onChange={(e) => setOpenaiKeyInput(e.target.value)}
-                          className="bg-slate-950 border-slate-800 text-slate-100 placeholder-slate-655 text-xs h-9 focus:border-indigo-500"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label htmlFor="openai-model-input" className="text-slate-400 text-xs font-semibold">OpenAI Model Name</Label>
-                        <Input
-                          id="openai-model-input"
-                          type="text"
-                          placeholder="e.g. gpt-4o"
-                          value={openaiModelInput}
-                          onChange={(e) => setOpenaiModelInput(e.target.value)}
-                          className="bg-slate-950 border-slate-800 text-slate-100 placeholder-slate-655 text-xs h-9 focus:border-indigo-500"
-                        />
-                      </div>
-
-                      <div className="flex gap-3 pt-2">
-                        <Button
-                          type="submit"
-                          disabled={savingKeys || (!googleKeyInput.trim() && !openaiKeyInput.trim() && !openaiModelInput.trim())}
-                          className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-9 font-semibold"
-                        >
-                          {savingKeys ? 'Saving keys...' : 'Save Keys'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={clearingKeys['session'] || (!providerStatus.google.configured && !providerStatus.openai.configured)}
-                          onClick={() => handleClearProvider('session')}
-                          className="flex-1 border-slate-800 bg-slate-950 text-slate-300 text-xs h-9 hover:bg-slate-900 hover:text-white"
-                        >
-                          {clearingKeys['session'] ? 'Clearing keys...' : 'Clear Keys'}
-                        </Button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="text-xs text-slate-400 bg-slate-950 border border-slate-800 p-4 rounded-xl leading-relaxed">
-                      API Credential entries are disabled on this instance. Configure credentials using environment variables instead.
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
         </main>
 
         {/* Footer */}

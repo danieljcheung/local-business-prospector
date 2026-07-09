@@ -1300,6 +1300,23 @@ function injectSafetyHeadContent(html: string, css: string): string {
   return withoutExistingCsp.replace(/<\/head>/i, `${csp}\n<style>\n${css}\n</style>\n</head>`);
 }
 
+function parseAttributes(attrStr: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRegex = /([a-zA-Z0-9_\-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  let match;
+  while ((match = attrRegex.exec(attrStr)) !== null) {
+    const name = match[1].toLowerCase();
+    const value = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs[name] = value;
+  }
+  return attrs;
+}
+
+function normalizeJsEscapes(js: string): string {
+  const jsKeywordsAndGlobals = /\\(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|this|typeof|instanceof|delete|void|class|extends|super|import|export|yield|await|async|debugger|with|in|window|document|console|getElementById|querySelector|querySelectorAll|addEventListener|DOMContentLoaded|localStorage|sessionStorage|fetch|onload|target|event|JSON|Math|Date|Array|Object|String|Number|Boolean|RegExp|Error|Promise|location|navigator|history)\b/g;
+  return js.replace(jsKeywordsAndGlobals, '$1');
+}
+
 export function renderBusinessSite({
   business,
   brand,
@@ -1330,16 +1347,71 @@ export function renderBusinessSite({
     const mapsMapId = googleMapsMapId || process.env.GOOGLE_MAPS_MAP_ID || '';
     
     let processedHtml = replaceMapPlaceholders(htmlContent, mapsBrowserKey, mapsMapId);
+
+    // Fill empty/missing img src attributes with allowed photo candidates
+    const candidates = business.photoCandidates || [];
+    const candidateById = new Map<string, PhotoCandidate>();
+    for (const c of candidates) {
+      if (c.photoId) {
+        candidateById.set(c.photoId.toLowerCase(), c);
+      }
+    }
+
+    let seqIndex = 0;
+    processedHtml = processedHtml.replace(/<img\b([^>]*)>/gi, (imgTag, attrsStr) => {
+      const attrs = parseAttributes(attrsStr);
+      const hasSrc = 'src' in attrs;
+      const srcVal = attrs['src']?.trim() ?? '';
+      const isMissingSrc = !hasSrc || srcVal === '' || srcVal === '#';
+
+      if (isMissingSrc) {
+        const photoIdAttr = attrs['data-photo-id'] || attrs['photo-id'] || attrs['id'];
+        let chosenCandidate: PhotoCandidate | undefined;
+        if (photoIdAttr) {
+          const cleanId = photoIdAttr.trim().toLowerCase();
+          chosenCandidate = candidateById.get(cleanId);
+          if (!chosenCandidate && !cleanId.startsWith('photo_')) {
+            chosenCandidate = candidateById.get(`photo_${cleanId}`);
+          }
+          if (!chosenCandidate && cleanId.startsWith('photo_')) {
+            chosenCandidate = candidateById.get(cleanId.slice(6));
+          }
+        }
+
+        if (!chosenCandidate && candidates.length > 0) {
+          chosenCandidate = candidates[seqIndex % candidates.length];
+          seqIndex++;
+        }
+
+        if (chosenCandidate) {
+          const escapedSrc = escapeAttr(chosenCandidate.src);
+          if (hasSrc) {
+            const srcRegex = /(src\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/i;
+            if (srcRegex.test(attrsStr)) {
+              return `<img ${attrsStr.replace(srcRegex, `$1"${escapedSrc}"`)}>`;
+            } else {
+              return `<img src="${escapedSrc}" ${attrsStr}>`;
+            }
+          } else {
+            return `<img src="${escapedSrc}"${attrsStr.startsWith(' ') ? '' : ' '}${attrsStr}>`;
+          }
+        }
+      }
+      return imgTag;
+    });
+
     const processedCss = replaceMapPlaceholders(cssContent, mapsBrowserKey, mapsMapId);
-    const processedJs = typeof brand.page_js === 'string'
+    let processedJs = typeof brand.page_js === 'string'
       ? replaceMapPlaceholders(brand.page_js, mapsBrowserKey, mapsMapId)
       : '';
 
     if (processedJs) {
+      processedJs = normalizeJsEscapes(processedJs);
       if (/<script\b|<\/script>/i.test(processedJs)) {
         throw new Error('page_js must be plain JavaScript and cannot contain <script> or </script> tags.');
       }
     }
+
 
     const ompNames = new Set<string>();
     const ompRegex = /__omp_[A-Za-z0-9_]+/g;

@@ -113,6 +113,30 @@ export function verifyRequestAuth(
     return { authenticated: true };
   }
 
+  if (authMode === 'cloudflare-access') {
+    const emailHeader = req.headers['cf-access-authenticated-user-email'];
+    const email = Array.isArray(emailHeader) ? emailHeader.join('') : emailHeader;
+    if (!email || email.trim() === '') {
+      return {
+        authenticated: false,
+        statusCode: 401,
+        errorMessage: 'Unauthorized: Missing Cloudflare Access authenticated email header.'
+      };
+    }
+
+    const jwtHeader = req.headers['cf-access-jwt-assertion'];
+    const jwt = Array.isArray(jwtHeader) ? jwtHeader.join('') : jwtHeader;
+    if (!jwt || jwt.trim() === '') {
+      return {
+        authenticated: false,
+        statusCode: 401,
+        errorMessage: 'Unauthorized: Missing Cloudflare Access JWT assertion header.'
+      };
+    }
+
+    return { authenticated: true };
+  }
+
   if (authMode === 'trusted-proxy') {
     const trustedProxySecret = env.TRUSTED_PROXY_SECRET;
     if (!trustedProxySecret) {
