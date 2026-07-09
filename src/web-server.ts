@@ -16,7 +16,7 @@ import {
 } from './search-model.js';
 import { PlacesClient } from './client.js';
 import { runProspecting, type ProspectPlace } from './prospector.js';
-import { generateBusinessSites, readSiteManifest, type ManifestSiteEntry } from './site-generator.js';
+import { generateBusinessSites, readSiteManifest, normalizeMaps, type ManifestSiteEntry } from './site-generator.js';
 import { DEFAULT_BRAND_MODEL, type BrandPlanClient, type SiteGenerationProgressCallback } from './brand-client.js';
 import { FixtureBrandClient } from './fixture-brand-client.js';
 import { MastraBrandClient } from './mastra-brand-client.js';
@@ -272,7 +272,7 @@ export function applySecurityHeaders(res: http.ServerResponse, pathname: string)
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
   } else if (pathname.startsWith('/sites/')) {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' https://maps.googleapis.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://maps.googleapis.com; img-src 'self' data: https://lh3.googleusercontent.com https://*.googleusercontent.com https://maps.googleapis.com https://*.googleapis.com https://*.gstatic.com; connect-src 'self' https://maps.googleapis.com https://*.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-ancestors 'self'; object-src 'none'; base-uri 'none';");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' https://maps.googleapis.com https://*.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://maps.googleapis.com; img-src 'self' data: https://lh3.googleusercontent.com https://*.googleusercontent.com https://maps.googleapis.com https://*.googleapis.com https://*.gstatic.com; connect-src 'self' https://maps.googleapis.com https://*.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-src 'self' https://www.google.com https://maps.google.com; frame-ancestors 'self'; object-src 'none'; base-uri 'none';");
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   } else if (pathname === '/' || pathname.endsWith('.html')) {
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none';");
@@ -284,13 +284,29 @@ export function applySecurityHeaders(res: http.ServerResponse, pathname: string)
   }
 }
 
-async function serveFile(res: http.ServerResponse, filePath: string, contentType: string | null = null): Promise<void> {
+async function serveFile(
+  res: http.ServerResponse,
+  filePath: string,
+  contentType: string | null = null,
+  normalizeOptions?: { mapsBrowserKey: string; mapsMapId: string }
+): Promise<void> {
   try {
     const ext = path.extname(filePath).toLowerCase();
     const resolvedType = contentType || CONTENT_TYPES[ext] || 'application/octet-stream';
-    const content = await fs.promises.readFile(filePath);
-    res.writeHead(200, { 'Content-Type': resolvedType });
-    res.end(content);
+    if (normalizeOptions && resolvedType.startsWith('text/html')) {
+      const contentStr = await fs.promises.readFile(filePath, 'utf8');
+      const normalizedContent = normalizeMaps(
+        contentStr,
+        normalizeOptions.mapsBrowserKey,
+        normalizeOptions.mapsMapId
+      );
+      res.writeHead(200, { 'Content-Type': resolvedType });
+      res.end(normalizedContent);
+    } else {
+      const content = await fs.promises.readFile(filePath);
+      res.writeHead(200, { 'Content-Type': resolvedType });
+      res.end(content);
+    }
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') {
@@ -1996,7 +2012,12 @@ export function createWebServer({
           sendPlain(res, 403, 'Forbidden');
           return;
         }
-        await serveFile(res, filePath);
+        const isHtml = pathname.endsWith('.html');
+        const normalizeOpts = isHtml ? {
+          mapsBrowserKey: env.GOOGLE_MAPS_BROWSER_API_KEY || process.env.GOOGLE_MAPS_BROWSER_API_KEY || '',
+          mapsMapId: env.GOOGLE_MAPS_MAP_ID || process.env.GOOGLE_MAPS_MAP_ID || ''
+        } : undefined;
+        await serveFile(res, filePath, null, normalizeOpts);
         return;
       }
       if (req.method === 'GET' && pathname === '/api/settings/providers') {

@@ -4069,3 +4069,77 @@ test('auth middleware: cloudflare-access auth mode', async () => {
   }
 });
 
+
+test('web server serves existing site HTML with iframe fallback and CSP frame-src when browser key is absent', async () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  delete process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  delete process.env.GOOGLE_MAPS_MAP_ID;
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-serve-fallback-'));
+  const slugDir = path.join(tempDir, 'test-fallback-business');
+  await fs.mkdir(slugDir, { recursive: true });
+
+  const originalHtml = `
+    <!doctype html>
+    <html>
+      <head>
+        <title>Test Site</title>
+        <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+      </head>
+      <body>
+        <gmp-map id="my-map" class="map-class" center="37.4220,-122.0841" zoom="14"></gmp-map>
+      </body>
+    </html>
+  `;
+  await fs.writeFile(path.join(slugDir, 'index.html'), originalHtml, 'utf8');
+
+  const testEnv = {
+    PLACES_FIXTURE: placesFixturePath,
+    DETAILS_FIXTURE: detailsFixturePath,
+    PHOTO_FIXTURE: photoFixturePath,
+    LLM_FIXTURE: llmFixturePath,
+    SITES_OUT: tempDir
+  };
+
+  const server = createWebServer({ env: testEnv, outputDir: tempDir });
+  const baseUrl = await listen(server);
+
+  try {
+    const response = await fetch(`${baseUrl}/sites/test-fallback-business/index.html`);
+    assert.strictEqual(response.status, 200);
+
+    const html = await response.text();
+
+    // 1. Assert <gmp-map> is replaced with iframe fallback
+    assert.ok(!html.includes('<gmp-map'), 'Should remove gmp-map tag');
+    assert.ok(html.includes('<iframe'), 'Should include iframe fallback');
+    assert.ok(html.includes('id="my-map"'), 'Should preserve map element ID');
+
+    // 2. Assert key-less loader script is removed
+    assert.ok(!html.includes('maps.googleapis.com/maps/api/js'), 'Should remove key-less maps JS loader');
+
+    // 3. Assert iframe src contains center coordinates, zoom and output=embed
+    assert.ok(html.includes('src="https://www.google.com/maps?'), 'Iframe should have correct base URL');
+    assert.ok(html.includes('q=37.4220%2C-122.0841') || html.includes('q=37.4220,-122.0841'), 'Iframe src should encode center coordinates');
+    assert.ok(html.includes('z=14'), 'Iframe src should include zoom');
+    assert.ok(html.includes('output=embed'), 'Iframe src should include output=embed');
+
+    // 4. Assert Content-Security-Policy header allows frame-src for Google Maps
+    const csp = response.headers.get('content-security-policy') || '';
+    assert.ok(csp.includes("frame-src"), 'CSP should include frame-src directive');
+    assert.ok(csp.includes('https://www.google.com') || csp.includes('https://maps.google.com'), 'CSP frame-src should allow google/maps.google domains');
+  } finally {
+    await close(server);
+    await fs.rm(tempDir, { recursive: true, force: true });
+
+    if (originalEnvBrowserKey !== undefined) {
+      process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    }
+    if (originalEnvMapId !== undefined) {
+      process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+    }
+  }
+});
+

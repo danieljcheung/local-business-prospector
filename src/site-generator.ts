@@ -1294,12 +1294,57 @@ function replaceMapPlaceholders(text: string, mapsBrowserKey: string, mapsMapId:
     .split('GOOGLE_MAPS_MAP_ID').join(mapsMapId);
 }
 
-function normalizeMapsLoader(html: string, mapsBrowserKey: string): string {
-  const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+export function normalizeMaps(html: string, mapsBrowserKey: string, mapsMapId: string): string {
+  let processedHtml = replaceMapPlaceholders(html, mapsBrowserKey, mapsMapId);
 
+  const gmpMapRegex = /<gmp-map\b([^>]*?)(?:>([\s\S]*?)<\/gmp-map>|\/>)/gi;
+  processedHtml = processedHtml.replace(gmpMapRegex, (match, attrsStr, innerContent) => {
+    const attrs = parseAttributes(attrsStr);
+
+    if (mapsBrowserKey) {
+      if (mapsMapId) {
+        attrs['map-id'] = mapsMapId;
+      }
+      const serializedAttrs = Object.entries(attrs)
+        .map(([name, value]) => `${name}="${escapeAttr(value)}"`)
+        .join(' ');
+      return `<gmp-map ${serializedAttrs}>${innerContent || ''}</gmp-map>`;
+    }
+
+    const center = attrs['center']?.trim() ?? '';
+    const zoomAttr = attrs['zoom']?.trim() ?? '';
+    const centerRegex = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/;
+    if (!centerRegex.test(center)) {
+      return match;
+    }
+
+    const zoom = /^\d+$/.test(zoomAttr) ? zoomAttr : '14';
+    const iframeSrc = `https://www.google.com/maps?q=${encodeURIComponent(center)}&z=${encodeURIComponent(zoom)}&output=embed`;
+    const iframeAttrs: Record<string, string> = {
+      src: iframeSrc,
+      title: attrs['title'] || attrs['aria-label'] || 'Google Maps location',
+      loading: 'lazy',
+      referrerpolicy: 'no-referrer-when-downgrade',
+      style: attrs['style'] || 'width:100%;height:100%;min-height:320px;border:0;display:block;'
+    };
+
+    for (const attr of ['id', 'class', 'width', 'height']) {
+      if (attrs[attr] !== undefined) {
+        iframeAttrs[attr] = attrs[attr];
+      }
+    }
+
+    const serializedIframeAttrs = Object.entries(iframeAttrs)
+      .map(([name, value]) => `${name}="${escapeAttr(value)}"`)
+      .join(' ');
+    return `<iframe ${serializedIframeAttrs}></iframe>`;
+  });
+
+  // (b) & (c) handle script loader
+  const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   let keptLoader = false;
 
-  let replacedHtml = html.replace(scriptRegex, (match, attrsStr, innerContent) => {
+  processedHtml = processedHtml.replace(scriptRegex, (match, attrsStr, innerContent) => {
     const attrs = parseAttributes(attrsStr);
     const src = attrs['src'];
 
@@ -1339,9 +1384,10 @@ function normalizeMapsLoader(html: string, mapsBrowserKey: string): string {
     return match;
   });
 
-  if (!keptLoader) {
-    const hasGmpComponents = /<gmp-[a-zA-Z0-9\-]+/i.test(html);
-    if (hasGmpComponents && mapsBrowserKey) {
+  // If no loader kept, and mapsBrowserKey exists, check if we need to inject the loader
+  if (!keptLoader && mapsBrowserKey) {
+    const hasGmpComponents = /<gmp-[a-zA-Z0-9\-]+/i.test(processedHtml);
+    if (hasGmpComponents) {
       const url = new URL('https://maps.googleapis.com/maps/api/js');
       url.searchParams.set('key', mapsBrowserKey);
       url.searchParams.set('loading', 'async');
@@ -1349,15 +1395,15 @@ function normalizeMapsLoader(html: string, mapsBrowserKey: string): string {
       url.searchParams.set('libraries', 'maps,marker,places');
 
       const newScript = `<script src="${escapeAttr(url.toString())}" async defer></script>`;
-      if (/<\/head>/i.test(replacedHtml)) {
-        replacedHtml = replacedHtml.replace(/<\/head>/i, `\n${newScript}\n</head>`);
+      if (/<\/head>/i.test(processedHtml)) {
+        processedHtml = processedHtml.replace(/<\/head>/i, `\n${newScript}\n</head>`);
       } else {
-        replacedHtml = newScript + '\n' + replacedHtml;
+        processedHtml = newScript + '\n' + processedHtml;
       }
     }
   }
 
-  return replacedHtml;
+  return processedHtml;
 }
 
 function injectSafetyHeadContent(html: string, css: string): string {
@@ -1466,7 +1512,7 @@ export function renderBusinessSite({
       return imgTag;
     });
 
-    processedHtml = normalizeMapsLoader(processedHtml, mapsBrowserKey);
+    processedHtml = normalizeMaps(processedHtml, mapsBrowserKey, mapsMapId);
 
     const processedCss = replaceMapPlaceholders(cssContent, mapsBrowserKey, mapsMapId);
     let processedJs = typeof brand.page_js === 'string'

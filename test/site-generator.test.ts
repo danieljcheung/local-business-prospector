@@ -21,7 +21,7 @@ import { hasPublicProvenance, FORBIDDEN_PROVENANCE_PHRASES, OMP_WEBPAGE_CONTRACT
 import { ReferenceDraftClient } from '../src/reference-draft-client.js';
 import { Agent } from '@mastra/core/agent';
 import { sectionDraftingStep } from '../src/mastra/site-design-workflow.js';
-import { generateBusinessSites, renderBusinessSite, sanitizeHtml, sanitizeCss, processPhotosAndAttributions, isPrivateIp, fetchWithSsrfGuard } from '../src/site-generator.js';
+import { generateBusinessSites, renderBusinessSite, sanitizeHtml, sanitizeCss, processPhotosAndAttributions, isPrivateIp, fetchWithSsrfGuard, normalizeMaps } from '../src/site-generator.js';
 import { type DnsLookupCallback, type DnsLookupFn, type MergedBusiness } from '../src/site-generator.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2647,5 +2647,92 @@ test('renderBusinessSite in OMP/trusted mode removes existing Maps loader when i
     process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
     process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
   }
+});
+
+
+test('normalizeMaps replaces <gmp-map> with iframe fallback and removes key-less loader when browser key is absent', () => {
+  const html = `
+    <!doctype html>
+    <html>
+      <head>
+        <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+      </head>
+      <body>
+        <gmp-map id="map1" class="map-style" style="border: 1px solid red;" center="37.4220,-122.0841" zoom="14">
+          <p>Inner content to be replaced</p>
+        </gmp-map>
+      </body>
+    </html>
+  `;
+
+  const result = normalizeMaps(html, '', '');
+
+  // 1. Replaces <gmp-map> with iframe fallback
+  assert.ok(!result.includes('<gmp-map'), 'Should remove gmp-map tag');
+  assert.ok(!result.includes('Inner content to be replaced'), 'Should remove inner content of gmp-map');
+  assert.ok(result.includes('<iframe'), 'Should insert iframe fallback');
+
+  // 2. Iframe src matches center and zoom correctly
+  assert.ok(result.includes('src="https://www.google.com/maps?'), 'Iframe should have correct base URL');
+  assert.ok(result.includes('q=37.4220%2C-122.0841') || result.includes('q=37.4220,-122.0841'), 'Iframe src should encode center coordinates');
+  assert.ok(result.includes('z=14'), 'Iframe src should include zoom');
+  assert.ok(result.includes('output=embed'), 'Iframe src should include output=embed');
+
+  // 3. Iframe preserves attributes
+  assert.ok(result.includes('id="map1"'), 'Should preserve id');
+  assert.ok(result.includes('class="map-style"'), 'Should preserve class');
+  assert.ok(result.includes('style="border: 1px solid red;"'), 'Should preserve style');
+
+  // 4. Does not leave key-less maps.googleapis.com loader
+  assert.ok(!result.includes('maps.googleapis.com/maps/api/js'), 'Should remove key-less maps.googleapis.com loader');
+});
+
+test('normalizeMaps leaves <gmp-map> unchanged if center is invalid/unparseable', () => {
+  const html = `
+    <!doctype html>
+    <html>
+      <body>
+        <gmp-map center="invalid-center" zoom="14"></gmp-map>
+      </body>
+    </html>
+  `;
+
+  const result = normalizeMaps(html, '', '');
+  assert.ok(result.includes('<gmp-map center="invalid-center" zoom="14"></gmp-map>'), 'Should leave gmp-map unchanged on invalid center');
+});
+
+test('normalizeMaps keeps <gmp-map>, normalizes maps JS loader, and fills map-id when key is provided', () => {
+  const html = `
+    <!doctype html>
+    <html>
+      <head>
+        <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+      </head>
+      <body>
+        <gmp-map center="37.4220,-122.0841" zoom="14" api-key="__GOOGLE_MAPS_BROWSER_API_KEY__" map-id="__GOOGLE_MAPS_MAP_ID__"></gmp-map>
+      </body>
+    </html>
+  `;
+
+  const result = normalizeMaps(html, 'my-browser-key', 'my-map-id');
+
+  // 1. Keeps <gmp-map>
+  assert.ok(result.includes('<gmp-map'), 'Should keep gmp-map tag');
+  assert.ok(!result.includes('__GOOGLE_MAPS_BROWSER_API_KEY__'), 'Should replace browser API key placeholder');
+  assert.ok(!result.includes('__GOOGLE_MAPS_MAP_ID__'), 'Should replace map ID placeholder');
+
+  // 2. Fills map-id and api-key on gmp-map
+  assert.ok(result.includes('map-id="my-map-id"'), 'Should fill map-id');
+  assert.ok(result.includes('api-key="my-browser-key"'), 'Should fill api-key');
+
+  // 3. Has normalized maps JS loader with browser key
+  assert.ok(result.includes('maps.googleapis.com/maps/api/js?'), 'Should keep loader');
+  const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["'][^>]*>/gi;
+  const match = scriptRegex.exec(result);
+  assert.ok(match, 'Should find loader script tag');
+  const url = new URL(match[1].replace(/&amp;/g, '&'));
+  assert.strictEqual(url.searchParams.get('key'), 'my-browser-key', 'Loader should have key');
+  assert.strictEqual(url.searchParams.get('loading'), 'async', 'Loader should be async');
+  assert.strictEqual(url.searchParams.get('v'), 'beta', 'Loader version should be beta');
 });
 
