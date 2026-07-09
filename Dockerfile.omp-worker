@@ -35,8 +35,8 @@ ENV PORT=8788
 ENV HOME=/home/omp
 
 # Create a non-root group/user for OMP
-RUN groupadd --system omp \
-    && useradd --system --gid omp --home-dir /home/omp --create-home omp \
+RUN groupadd --system --gid 1001 omp \
+    && useradd --system --uid 1001 --gid omp --home-dir /home/omp --create-home omp \
     && mkdir -p /home/omp/.omp /app \
     && chown -R omp:omp /home/omp /app
 
