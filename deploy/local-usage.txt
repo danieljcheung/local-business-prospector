@@ -62,6 +62,7 @@ Production Deployment & Environment Configuration
   * off: Default. Unauthenticated local-dev mode only. Restricts access to loopback interface unless ALLOW_UNAUTHENTICATED_PUBLIC=true is set.
   * operator-token: Verifies incoming requests via a Bearer token matching OPERATOR_TOKEN.
   * trusted-proxy: Header-based authentication. Trusts the X-Auth-Proxy-Secret header matching TRUSTED_PROXY_SECRET.
+  * cloudflare-access: Trusts Cloudflare Access-authenticated requests that include standard Cf-Access-Authenticated-User-Email and Cf-Access-Jwt-Assertion headers. Use this for prospector.danieljcheung.com behind a Cloudflare Access application.
 - SQLITE_DB_PATH: Path to the persistent SQLite database (production: /app/out/local-business-prospector.sqlite). If unset, the server uses the legacy local JSON fallback, which is not production-ready.
 - DATA_ROOT: Optional directory path specifying where generated files are stored (defaults to /app/out).
 - SITE_GENERATION_MODE: Generation mode for static website drafts. Options are:
@@ -100,7 +101,7 @@ API Key Ephemeral Session Entry Notes:
 
 Kubernetes Production Topology & SQLite PVC
 -------------------------------------------
-Production runs at https://prospector.danieljcheung.com. Public Ingress routes only to the Node dashboard/API Service. The OMP worker is ClusterIP-only with no public Ingress; NetworkPolicy should permit calls only from dashboard pods. The dashboard env includes SITE_GENERATION_MODE=omp, OMP_WORKER_URL=http://<internal-omp-worker-service>:8788, OMP_WORKER_TOKEN from a Kubernetes Secret, SQLITE_DB_PATH=/app/out/local-business-prospector.sqlite, SITES_OUT=/app/out/sites, AUTH_MODE=operator-token or trusted-proxy, and ALLOWED_ORIGINS=https://prospector.danieljcheung.com.
+Production runs at https://prospector.danieljcheung.com. Public Ingress routes only to the Node dashboard/API Service. Cloudflare Access protects the public hostname and forwards Cf-Access-Authenticated-User-Email plus Cf-Access-Jwt-Assertion to the dashboard, which runs with AUTH_MODE=cloudflare-access. The OMP worker is ClusterIP-only with no public Ingress; NetworkPolicy should permit calls only from dashboard pods. The dashboard env includes SITE_GENERATION_MODE=omp, OMP_WORKER_URL=http://<internal-omp-worker-service>:8788, OMP_WORKER_TOKEN from a Kubernetes Secret, SQLITE_DB_PATH=/app/out/local-business-prospector.sqlite, SITES_OUT=/app/out/sites, AUTH_MODE=cloudflare-access, and ALLOWED_ORIGINS=https://prospector.danieljcheung.com.
 
 Mount one ReadWriteOnce PVC at /app/out and run one dashboard writer replica:
 - /app/out/local-business-prospector.sqlite - SQLite state database. Global call/lead state is stored by Google place_id and overlaid onto saved searches.

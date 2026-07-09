@@ -258,6 +258,7 @@ This application is designed for local operations and Talos Linux Kubernetes clu
   * `off`: Default. Unauthenticated local-dev mode only. Restricts access to the loopback interface unless `ALLOW_UNAUTHENTICATED_PUBLIC=true` is set.
   * `operator-token`: Verifies incoming requests via a Bearer token matching `OPERATOR_TOKEN`.
   * `trusted-proxy`: Header-based authentication. Trusts the `X-Auth-Proxy-Secret` header matching `TRUSTED_PROXY_SECRET` (useful for Talos Ingress / reverse proxy integration).
+  * `cloudflare-access`: Trusts Cloudflare Access-authenticated requests that include standard `Cf-Access-Authenticated-User-Email` and `Cf-Access-Jwt-Assertion` headers. Use this for the production `prospector.danieljcheung.com` deployment; Cloudflare Access owns the browser password/OTP gate before traffic reaches the tunnel.
 - **`ALLOW_UNAUTHENTICATED_PUBLIC`**: Set to "true" to allow public access in "off" mode (never use in production).
 - **`ALLOWED_ORIGINS`**: Comma-separated browser origins allowed for CORS when served behind a reverse proxy.
 - **`CREDENTIAL_ENTRY_MODE` Choices**: Configures if ephemeral session key entry is enabled:
@@ -313,7 +314,7 @@ OMP_WORKER_URL=http://<internal-omp-worker-service>:8788
 OMP_WORKER_TOKEN=<from Kubernetes Secret>
 SQLITE_DB_PATH=/app/out/local-business-prospector.sqlite
 SITES_OUT=/app/out/sites
-AUTH_MODE=operator-token   # or trusted-proxy
+AUTH_MODE=cloudflare-access
 ALLOWED_ORIGINS=https://prospector.danieljcheung.com
 ```
 
