@@ -5,7 +5,7 @@ import { Readable, Writable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { OmpBrandClient, OmpWorkerBrandClient, DEFAULT_OMP_MODEL, DEFAULT_OMP_FALLBACK_MODEL, buildDefaultOmpArgs, buildDefaultOmpPrintArgs, parseOmpBrandPlanFromText } from '../src/omp-brand-client.js';
+import { OmpBrandClient, OmpWorkerBrandClient, DEFAULT_OMP_MODEL, DEFAULT_OMP_FALLBACK_MODEL, buildDefaultOmpArgs, buildDefaultOmpPrintArgs, parseOmpBrandPlanFromText, buildOmpPrompt } from '../src/omp-brand-client.js';
 import type { GenerateBrandPlanArgs } from '../src/brand-client.js';
 import type { BrandInputBusiness } from '../src/llm-client.js';
 
@@ -1840,3 +1840,100 @@ test('OmpWorkerBrandClient uses injected fetchFn when provided, bypassing defaul
   }
 });
 
+
+test('buildOmpPrompt promptText includes hard output-size, valid-JSON, no-markdown, and per-field budgets constraints', () => {
+  const business: BrandInputBusiness = {
+    place_id: 'place_1',
+    name: 'Test Business',
+    category: 'nail salon',
+    photoCandidates: []
+  };
+
+  const { promptText } = buildOmpPrompt(business);
+
+  // Assert output must be compact valid JSON only
+  assert.ok(/compact valid JSON/i.test(promptText), 'Prompt must enforce compact valid JSON');
+
+  // Assert no Markdown fences/commentary/text outside
+  assert.ok(/do not include Markdown fences/i.test(promptText), 'Prompt must forbid Markdown fences');
+  assert.ok(/prose, comments, or text outside/i.test(promptText), 'Prompt must forbid prose/comments/text outside the JSON object');
+
+  // Assert explicit total output budget
+  const totalBudgetMatch = /stay under (\d+) characters/i.exec(promptText);
+  assert.ok(totalBudgetMatch, 'Prompt must specify a total character budget');
+  const totalBudget = parseInt(totalBudgetMatch[1], 10);
+
+  // Assert explicit per-field budgets
+  const htmlBudgetMatch = /page_html under (\d+) characters/i.exec(promptText);
+  const cssBudgetMatch = /page_css under (\d+) characters/i.exec(promptText);
+  const jsBudgetMatch = /page_js under (\d+) characters/i.exec(promptText);
+  const rationaleBudgetMatch = /design_rationale under (\d+) characters/i.exec(promptText);
+
+  assert.ok(htmlBudgetMatch, 'Prompt must specify page_html budget');
+  assert.ok(cssBudgetMatch, 'Prompt must specify page_css budget');
+  assert.ok(jsBudgetMatch, 'Prompt must specify page_js budget');
+  assert.ok(rationaleBudgetMatch, 'Prompt must specify design_rationale budget');
+
+  const htmlBudget = parseInt(htmlBudgetMatch[1], 10);
+  const cssBudget = parseInt(cssBudgetMatch[1], 10);
+  const jsBudget = parseInt(jsBudgetMatch[1], 10);
+  const rationaleBudget = parseInt(rationaleBudgetMatch[1], 10);
+
+  // Assert budget values are positive and sum is under the total budget
+  assert.ok(totalBudget > 0, 'Total budget must be positive');
+  assert.ok(htmlBudget > 0, 'page_html budget must be positive');
+  assert.ok(cssBudget > 0, 'page_css budget must be positive');
+  assert.ok(jsBudget > 0, 'page_js budget must be positive');
+  assert.ok(rationaleBudget > 0, 'design_rationale budget must be positive');
+
+  const sumOfBudgets = htmlBudget + cssBudget + jsBudget + rationaleBudget;
+  assert.ok(sumOfBudgets <= totalBudget, `Sum of field budgets (${sumOfBudgets}) must be <= total budget (${totalBudget})`);
+});
+
+test('parseOmpBrandPlanFromText accepts loose object-shaped OMP output with unescaped double quotes inside page_html/page_js values and escaped newlines', () => {
+  const text = `{
+    "page_html": "<div class="hero-section">\\n<span class="title">Welcome to Our Shop</span>\\n<button class="btn btn-primary">Book Now</button>\\n</div>",
+    "page_css": ".hero-section {\\n  color: #333;\\n  font-family: 'Helvetica';\\n}",
+    "page_js": "const btn = document.querySelector('.btn-primary');\\nbtn.addEventListener('click', () => {\\n  console.log("Booking button clicked");\\n});",
+    "design_rationale": "A clean and modern layout with high contrast."
+  }`;
+
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero-section">\n<span class="title">Welcome to Our Shop</span>\n<button class="btn btn-primary">Book Now</button>\n</div>');
+  assert.strictEqual(result.page_css, ".hero-section {\n  color: #333;\n  font-family: 'Helvetica';\n}");
+  assert.strictEqual(result.page_js, "const btn = document.querySelector('.btn-primary');\nbtn.addEventListener('click', () => {\n  console.log(\"Booking button clicked\");\n});");
+  assert.strictEqual(result.design_rationale, "A clean and modern layout with high contrast.");
+});
+
+test('parseOmpBrandPlanFromText accepts loose object-shaped OMP output with unescaped double quotes and escaped newlines without optional page_js', () => {
+  const text = `{
+    "page_html": "<div class="hero-section">\\n<span class="title">Welcome to Our Shop</span>\\n<button class="btn btn-primary">Book Now</button>\\n</div>",
+    "page_css": ".hero-section {\\n  color: #333;\\n  font-family: 'Helvetica';\\n}",
+    "design_rationale": "A clean and modern layout with high contrast."
+  }`;
+
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero-section">\n<span class="title">Welcome to Our Shop</span>\n<button class="btn btn-primary">Book Now</button>\n</div>');
+  assert.strictEqual(result.page_css, ".hero-section {\n  color: #333;\n  font-family: 'Helvetica';\n}");
+  assert.strictEqual(result.page_js, undefined);
+  assert.strictEqual(result.design_rationale, "A clean and modern layout with high contrast.");
+});
+
+test('parseOmpBrandPlanFromText parses loose object-shaped OMP output embedded in a markdown code fence', () => {
+  const text = `Some leading commentary.
+\`\`\`json
+{
+  "page_html": "<div class="hero-section">\\n<span class="title">Welcome to Our Shop</span>\\n<button class="btn btn-primary">Book Now</button>\\n</div>",
+  "page_css": ".hero-section {\\n  color: #333;\\n  font-family: 'Helvetica';\\n}",
+  "page_js": "const btn = document.querySelector('.btn-primary');\\nbtn.addEventListener('click', () => {\\n  console.log("Booking button clicked");\\n});",
+  "design_rationale": "A clean and modern layout with high contrast."
+}
+\`\`\`
+Some trailing commentary.`;
+
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero-section">\n<span class="title">Welcome to Our Shop</span>\n<button class="btn btn-primary">Book Now</button>\n</div>');
+  assert.strictEqual(result.page_css, ".hero-section {\n  color: #333;\n  font-family: 'Helvetica';\n}");
+  assert.strictEqual(result.page_js, "const btn = document.querySelector('.btn-primary');\nbtn.addEventListener('click', () => {\n  console.log(\"Booking button clicked\");\n});");
+  assert.strictEqual(result.design_rationale, "A clean and modern layout with high contrast.");
+});

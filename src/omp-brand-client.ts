@@ -11,7 +11,7 @@ import { OMP_WEBPAGE_CONTRACT } from './brand-guidance.js';
 
 export const DEFAULT_OMP_MODEL = 'google-antigravity/gemini-3.5-flash:high';
 export const DEFAULT_OMP_FALLBACK_MODEL = 'gpt-5.4-mini';
-export const DEFAULT_SYSTEM_PROMPT = 'You are a premium local business web design agent. You must output raw JSON only.';
+export const DEFAULT_SYSTEM_PROMPT = 'You are a premium local business web design agent. Output compact valid JSON only: no Markdown fences, prose, comments, or tool-call text.';
 export const DEFAULT_OMP_SKILLS = 'design-taste-frontend';
 
 type DefaultOmpArgsOptions = {
@@ -144,13 +144,15 @@ ${OMP_WEBPAGE_CONTRACT}
 Business input JSON:
 ${businessPayload}
 
-Return a single raw JSON object only. Do not include markdown prose outside an optional fenced JSON code block. The object must match:
+Return one compact valid JSON object only. Do not include Markdown fences, prose, comments, or text outside the object. Every value must be a valid JSON string: escape every internal double quote as \\" and every newline as \\n. Prefer single quotes for HTML attributes when possible to reduce escaping. The object must match:
 {
   "page_html": "<complete HTML document>",
   "page_css": "<complete authored stylesheet>",
   "page_js": "<client-side JavaScript for booking/team/profile/portfolio/map interactions>",
   "design_rationale": "<concise design rationale>"
 }
+
+Hard output budget: the complete JSON response must stay under 45000 characters so transport never truncates it. Budgets by field: page_html under 18000 characters, page_css under 16000 characters, page_js under 7000 characters, design_rationale under 600 characters. Use concise markup, no comments, no decorative filler, and reuse classes/components instead of repeating large blocks.
 
 page_html requirements:
 - Start with <!doctype html> and include <html>, <head>, and <body>.
@@ -261,6 +263,71 @@ function decodeEscapedJsonCandidate(candidate: string): string | null {
   }
 }
 
+function decodeLooseJsonStringFragment(fragment: string): string {
+  return fragment
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_match, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
+    .replace(/\\r/g, '\r')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+    .replace(/\\b/g, '\b')
+    .replace(/\\f/g, '\f')
+    .replace(/\\"/g, '"')
+    .replace(/\\\//g, '/')
+    .replace(/\\\\/g, '\\');
+}
+
+function findLooseFieldValue(text: string, field: string, nextFields: string[]): { value: string; nextIndex: number } | null {
+  const fieldPattern = new RegExp(`"${field}"\\s*:\\s*"`, 'g');
+  const fieldMatch = fieldPattern.exec(text);
+  if (!fieldMatch) {
+    return null;
+  }
+
+  const valueStart = fieldMatch.index + fieldMatch[0].length;
+  if (nextFields.length > 0) {
+    const nextPattern = new RegExp(`"\\s*,\\s*"(?:${nextFields.join('|')})"\\s*:\\s*"`, 'g');
+    nextPattern.lastIndex = valueStart;
+    const nextMatch = nextPattern.exec(text);
+    if (!nextMatch) {
+      return null;
+    }
+    return {
+      value: decodeLooseJsonStringFragment(text.slice(valueStart, nextMatch.index)),
+      nextIndex: nextMatch.index + nextMatch[0].length,
+    };
+  }
+
+  const tail = text.slice(valueStart);
+  const endMatch = /"\s*,?\s*}\s*$/.exec(tail);
+  if (!endMatch) {
+    return null;
+  }
+
+  return {
+    value: decodeLooseJsonStringFragment(tail.slice(0, endMatch.index)),
+    nextIndex: valueStart + endMatch.index + endMatch[0].length,
+  };
+}
+
+function parseLooseBrandPlanObject(text: string): BrandPlan {
+  const pageHtml = findLooseFieldValue(text, 'page_html', ['page_css']);
+  const pageCss = findLooseFieldValue(text, 'page_css', ['page_js', 'design_rationale']);
+  const designRationale = findLooseFieldValue(text, 'design_rationale', []);
+
+  if (!pageHtml || !pageCss || !designRationale) {
+    throw new Error(BRAND_PLAN_VALIDATION_ERROR);
+  }
+
+  const pageJs = findLooseFieldValue(text, 'page_js', ['design_rationale']);
+  return validateAndFormBrandPlan({
+    page_html: pageHtml.value,
+    page_css: pageCss.value,
+    ...(pageJs ? { page_js: pageJs.value } : {}),
+    design_rationale: designRationale.value,
+  });
+}
+
+
 function parseBrandPlanValue(value: unknown, depth: number): BrandPlan {
   if (typeof value === 'string' && depth < 3) {
     return parseBrandPlanCleanText(value, depth + 1);
@@ -312,7 +379,12 @@ function parseBrandPlanCleanText(cleanText: string, depth = 0): BrandPlan {
       lastError = err;
     }
   }
-  throw lastError;
+
+  try {
+    return parseLooseBrandPlanObject(cleanText);
+  } catch {
+    throw lastError;
+  }
 }
 
 export function parseOmpBrandPlanFromText(text: string): BrandPlan {
