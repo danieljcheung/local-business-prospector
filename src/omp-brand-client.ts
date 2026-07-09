@@ -244,6 +244,53 @@ export function validateAndFormBrandPlan(value: unknown): BrandPlan {
   return result;
 }
 
+function decodeEscapedJsonCandidate(candidate: string): string | null {
+  if (!candidate.includes('\\"')) {
+    return null;
+  }
+
+  try {
+    const stringLiteral = `"${candidate.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
+    const decoded = JSON.parse(stringLiteral) as unknown;
+    return typeof decoded === 'string' && decoded !== candidate ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseBrandPlanCandidate(candidate: string, depth: number): BrandPlan {
+  try {
+    const parsed = JSON.parse(candidate) as unknown;
+    if (typeof parsed === 'string' && depth < 3) {
+      return parseBrandPlanCleanText(parsed, depth + 1);
+    }
+    return validateAndFormBrandPlan(parsed);
+  } catch (err) {
+    const decoded = depth < 3 ? decodeEscapedJsonCandidate(candidate) : null;
+    if (decoded) {
+      try {
+        return parseBrandPlanCleanText(decoded, depth + 1);
+      } catch {
+        // Throw the original parse/validation error below; it is closer to the
+        // response shape that failed.
+      }
+    }
+    throw err;
+  }
+}
+
+function parseBrandPlanCleanText(cleanText: string, depth = 0): BrandPlan {
+  let lastError: unknown;
+  for (const candidate of [cleanText, ...extractJSONObjectCandidates(cleanText)]) {
+    try {
+      return parseBrandPlanCandidate(candidate, depth);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
 export function parseOmpBrandPlanFromText(text: string): BrandPlan {
   let cleanText = text.trim();
 
@@ -265,19 +312,7 @@ export function parseOmpBrandPlanFromText(text: string): BrandPlan {
     }
   }
 
-  try {
-    return validateAndFormBrandPlan(JSON.parse(cleanText));
-  } catch (err) {
-    let lastError = err;
-    for (const candidate of extractJSONObjectCandidates(cleanText)) {
-      try {
-        return validateAndFormBrandPlan(JSON.parse(candidate));
-      } catch (candidateErr) {
-        lastError = candidateErr;
-      }
-    }
-    throw lastError;
-  }
+  return parseBrandPlanCleanText(cleanText);
 }
 
 export interface OmpWorkerBrandClientOptions {

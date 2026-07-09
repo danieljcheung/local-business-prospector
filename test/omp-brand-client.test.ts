@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import child_process from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import { EventEmitter } from 'node:events';
-import { OmpBrandClient, OmpWorkerBrandClient, DEFAULT_OMP_MODEL, DEFAULT_OMP_FALLBACK_MODEL, buildDefaultOmpArgs, buildDefaultOmpPrintArgs } from '../src/omp-brand-client.js';
+import { OmpBrandClient, OmpWorkerBrandClient, DEFAULT_OMP_MODEL, DEFAULT_OMP_FALLBACK_MODEL, buildDefaultOmpArgs, buildDefaultOmpPrintArgs, parseOmpBrandPlanFromText } from '../src/omp-brand-client.js';
 import type { GenerateBrandPlanArgs } from '../src/brand-client.js';
 import type { BrandInputBusiness } from '../src/llm-client.js';
 
@@ -1562,4 +1562,32 @@ test('OmpWorkerBrandClient timeout rejects with request timed out', async (t) =>
   const promise = client.generateBrandPlan({ business });
   await assert.rejects(promise, /OMP worker request timed out after 10ms/);
 });
+
+test('parseOmpBrandPlanFromText accepts a fully escaped JSON object body', () => {
+  const text = '{\\"page_html\\":\\"<div class=\\\\\\"hero\\\\\\\">Hello</div>\\",\\"page_css\\":\\"some-css\\",\\"page_js\\":\\"const msg = \\\\\\\"Hello \\\\\\\\\\\\\\\"world\\\\\\\\\\\\\\\"\\\\\\\";\\",\\"design_rationale\\":\\"some-rationale\\"}';
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const msg = "Hello \\"world\\"";');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
+test('parseOmpBrandPlanFromText parses an escaped JSON object embedded in noisy OMP text', () => {
+  const text = 'Here is your plan:\n\n{\\"page_html\\":\\"<div class=\\\\\\"hero\\\\\\\">Hello</div>\\",\\"page_css\\":\\"some-css\\",\\"page_js\\":\\"const msg = \\\\\\\"Hello \\\\\\\\\\\\\\\"world\\\\\\\\\\\\\\\"\\\\\\\";\\",\\"design_rationale\\":\\"some-rationale\\"}\n\nHope you like it!';
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const msg = "Hello \\"world\\"";');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
+test('parseOmpBrandPlanFromText parses an escaped JSON object embedded in a code fence', () => {
+  const text = '```json\n{\\"page_html\\":\\"<div class=\\\\\\"hero\\\\\\\">Hello</div>\\",\\"page_css\\":\\"some-css\\",\\"page_js\\":\\"const msg = \\\\\\\"Hello \\\\\\\\\\\\\\\"world\\\\\\\\\\\\\\\"\\\\\\\";\\",\\"design_rationale\\":\\"some-rationale\\"}\n```';
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const msg = "Hello \\"world\\"";');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
 
