@@ -1,4 +1,6 @@
 import childProcess from 'node:child_process';
+import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -420,10 +422,97 @@ function redactWorkerMessage(message: string, secrets: Array<string | undefined>
   return clean.slice(0, 1000);
 }
 
+function createResponseHeaders(headers: http.IncomingHttpHeaders): Headers {
+  const responseHeaders = new Headers();
+  for (const [key, value] of Object.entries(headers)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        responseHeaders.append(key, item);
+      }
+    } else if (value !== undefined) {
+      responseHeaders.set(key, String(value));
+    }
+  }
+  return responseHeaders;
+}
+
+function postJsonWithNodeHttp(
+  endpoint: URL,
+  body: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<Response> {
+  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') {
+    return Promise.reject(new Error(`Unsupported OMP worker protocol: ${endpoint.protocol}`));
+  }
+
+  return new Promise<Response>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('This operation was aborted'));
+      return;
+    }
+
+    let settled = false;
+    let request: http.ClientRequest | undefined;
+
+    const settle = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      signal.removeEventListener('abort', abortRequest);
+      callback();
+    };
+
+    const abortRequest = () => {
+      request?.destroy(new Error('This operation was aborted'));
+    };
+
+    const transport = endpoint.protocol === 'https:' ? https : http;
+    request = transport.request({
+      protocol: endpoint.protocol,
+      hostname: endpoint.hostname,
+      port: endpoint.port || undefined,
+      path: `${endpoint.pathname}${endpoint.search}`,
+      method: 'POST',
+      headers,
+      timeout: timeoutMs,
+    }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer | string) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      response.on('end', () => {
+        settle(() => {
+          resolve(new Response(Buffer.concat(chunks), {
+            status: response.statusCode || 500,
+            headers: createResponseHeaders(response.headers),
+          }));
+        });
+      });
+      response.on('error', (err) => {
+        settle(() => reject(err));
+      });
+    });
+
+    request.on('timeout', () => {
+      request?.destroy(new Error(`OMP worker request timed out after ${timeoutMs}ms`));
+    });
+    request.on('error', (err) => {
+      settle(() => reject(err));
+    });
+
+    signal.addEventListener('abort', abortRequest, { once: true });
+    request.end(body);
+  });
+}
+
+
 export class OmpWorkerBrandClient implements BrandPlanClient {
   private baseUrl: URL;
   private token: string | undefined;
-  private fetchFn: (input: string | URL, init?: RequestInit) => Promise<Response>;
+  private fetchFn: ((input: string | URL, init?: RequestInit) => Promise<Response>) | undefined;
   private model: string;
   private fallbackModel: string;
   private thinking: string | undefined;
@@ -461,11 +550,7 @@ export class OmpWorkerBrandClient implements BrandPlanClient {
     const timeoutMs = Number(env.OMP_GENERATION_TIMEOUT_MS);
     this.timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 900000;
 
-    const fetchFn = options.fetchFn || globalThis.fetch;
-    if (!fetchFn) {
-      throw new Error('OMP worker fetch is unavailable');
-    }
-    this.fetchFn = fetchFn;
+    this.fetchFn = options.fetchFn;
   }
 
   async generateBrandPlan({ business, onProgress }: GenerateBrandPlanArgs): Promise<BrandPlan> {
@@ -518,12 +603,16 @@ export class OmpWorkerBrandClient implements BrandPlanClient {
 
     let response: Response;
     try {
-      response = await this.fetchFn(endpoint, {
-        method: 'POST',
-        headers,
-        body,
-        signal: controller.signal,
-      });
+      if (this.fetchFn) {
+        response = await this.fetchFn(endpoint, {
+          method: 'POST',
+          headers,
+          body,
+          signal: controller.signal,
+        });
+      } else {
+        response = await postJsonWithNodeHttp(new URL(endpoint), body, headers, this.timeout, controller.signal);
+      }
     } catch (err) {
       if (timedOut) {
         throw new Error(`OMP worker request timed out after ${this.timeout}ms`);

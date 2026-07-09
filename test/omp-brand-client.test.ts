@@ -3,6 +3,8 @@ import assert from 'node:assert';
 import child_process from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { OmpBrandClient, OmpWorkerBrandClient, DEFAULT_OMP_MODEL, DEFAULT_OMP_FALLBACK_MODEL, buildDefaultOmpArgs, buildDefaultOmpPrintArgs, parseOmpBrandPlanFromText } from '../src/omp-brand-client.js';
 import type { GenerateBrandPlanArgs } from '../src/brand-client.js';
 import type { BrandInputBusiness } from '../src/llm-client.js';
@@ -1628,5 +1630,186 @@ test('parseOmpBrandPlanFromText accepts OMP action envelope with extra as an esc
   assert.strictEqual(result.page_css, 'some-css');
   assert.strictEqual(result.page_js, 'const user = { name: "John \\"Doe\\"" };');
   assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
+test('OmpWorkerBrandClient default transport works without globalThis.fetch and supports delayed response headers', async () => {
+  const business: BrandInputBusiness = {
+    place_id: 'place_1',
+    name: 'Test Business',
+    category: 'nail salon',
+    photoCandidates: []
+  };
+
+  const mockBrandPlan = {
+    page_html: '<html><body>Delayed Hello</body></html>',
+    page_css: 'body { color: blue; }',
+    design_rationale: 'delays are cool'
+  };
+
+  const requestHolder = {
+    req: null as { headers: http.IncomingHttpHeaders; body: string } | null
+  };
+
+  // We use a real Node.js http server because we are testing the actual Node transport implementation
+  // which integrates with the real network stack. Real timeouts and delays are required to test
+  // socket-level progress.
+  const server = http.createServer((req, res) => {
+    let bodyData = '';
+    req.on('data', (chunk) => {
+      bodyData += chunk.toString();
+    });
+    req.on('end', () => {
+      requestHolder.req = { headers: req.headers, body: bodyData };
+      
+      // We use a small real delay (50ms) to test delayed headers. Real clock timers are necessary
+      // here because Node's native HTTP server runs on the real event loop, and fake timers would
+      // halt socket operations.
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          brandPlan: mockBrandPlan
+        }));
+      }, 50);
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address() as AddressInfo;
+  const workerUrl = `http://127.0.0.1:${address.port}`;
+
+  // Temporarily disable global fetch using type-safe cast instead of "as any"
+  const globalObj = globalThis as unknown as { fetch: typeof globalThis.fetch | undefined };
+  const originalFetch = globalObj.fetch;
+  globalObj.fetch = undefined;
+
+  try {
+    const client = new OmpWorkerBrandClient({
+      env: {
+        OMP_WORKER_URL: workerUrl,
+        OMP_WORKER_TOKEN: 'secret-token-123',
+        OMP_GENERATION_TIMEOUT_MS: '2000',
+      }
+    });
+
+    const result = await client.generateBrandPlan({ business });
+
+    assert.strictEqual(result.page_html, '<html><body>Delayed Hello</body></html>');
+    assert.strictEqual(result.page_css, 'body { color: blue; }');
+    assert.strictEqual(result.design_rationale, 'delays are cool');
+
+    if (!requestHolder.req) {
+      throw new Error('Request was not received by the local server');
+    }
+    const reqInfo = requestHolder.req;
+    const headers = reqInfo.headers;
+    assert.strictEqual(headers['content-type'], 'application/json');
+    assert.strictEqual(headers['authorization'], 'Bearer secret-token-123');
+    assert.ok(headers['x-request-id']);
+
+    const bodyObj = JSON.parse(reqInfo.body) as Record<string, unknown>;
+    assert.strictEqual(bodyObj.contractVersion, 1);
+    const businessObj = bodyObj.business as Record<string, unknown>;
+    assert.strictEqual(businessObj.name, 'Test Business');
+  } finally {
+    globalObj.fetch = originalFetch;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('OmpWorkerBrandClient default transport surfaces HTTP error bodies without leaking URL or token', async () => {
+  const business: BrandInputBusiness = {
+    place_id: 'place_1',
+    name: 'Test Business',
+    category: 'nail salon',
+    photoCandidates: []
+  };
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      error: {
+        message: 'Failed to generate plan because of API limit'
+      }
+    }));
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address() as AddressInfo;
+  const workerUrl = `http://127.0.0.1:${address.port}/v1/brand-plans?secret=secret_url_param`;
+
+  // Temporarily disable global fetch using type-safe cast instead of "as any"
+  const globalObj = globalThis as unknown as { fetch: typeof globalThis.fetch | undefined };
+  const originalFetch = globalObj.fetch;
+  globalObj.fetch = undefined;
+
+  try {
+    const client = new OmpWorkerBrandClient({
+      env: {
+        OMP_WORKER_URL: workerUrl,
+        OMP_WORKER_TOKEN: 'super-secret-token'
+      }
+    });
+
+    const promise = client.generateBrandPlan({ business });
+    await assert.rejects(promise, (err: Error) => {
+      // Assert it contains the error body message
+      assert.ok(err.message.includes('Failed to generate plan because of API limit'), `Expected error message to contain API limit message, got: ${err.message}`);
+      // Assert it does NOT contain the sensitive URL, port, token, or query param
+      assert.strictEqual(err.message.includes(`127.0.0.1:${address.port}`), false, `Error message contains local address: ${err.message}`);
+      assert.strictEqual(err.message.includes('super-secret-token'), false, `Error message contains token: ${err.message}`);
+      assert.strictEqual(err.message.includes('secret_url_param'), false, `Error message contains query param: ${err.message}`);
+      return true;
+    });
+  } finally {
+    globalObj.fetch = originalFetch;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('OmpWorkerBrandClient uses injected fetchFn when provided, bypassing default transport', async () => {
+  const business: BrandInputBusiness = {
+    place_id: 'place_1',
+    name: 'Test Business',
+    category: 'nail salon',
+    photoCandidates: []
+  };
+
+  let fetchFnCalled = false;
+  const fetchFn = async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    fetchFnCalled = true;
+    // Cast here as unknown as Response because we are mocking the fetch return value in-process
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        brandPlan: {
+          page_html: '<html>Injected</html>',
+          page_css: 'body {}',
+          design_rationale: 'injected fetch'
+        }
+      })
+    } as unknown as Response;
+  };
+
+  // Temporarily disable global fetch using type-safe cast instead of "as any"
+  const globalObj = globalThis as unknown as { fetch: typeof globalThis.fetch | undefined };
+  const originalFetch = globalObj.fetch;
+  globalObj.fetch = undefined;
+
+  try {
+    const client = new OmpWorkerBrandClient({
+      env: {
+        OMP_WORKER_URL: 'http://non-existent-url.local',
+        OMP_WORKER_TOKEN: 'test-token',
+      },
+      fetchFn
+    });
+
+    const result = await client.generateBrandPlan({ business });
+    assert.strictEqual(fetchFnCalled, true);
+    assert.strictEqual(result.page_html, '<html>Injected</html>');
+  } finally {
+    globalObj.fetch = originalFetch;
+  }
 });
 
