@@ -1294,6 +1294,72 @@ function replaceMapPlaceholders(text: string, mapsBrowserKey: string, mapsMapId:
     .split('GOOGLE_MAPS_MAP_ID').join(mapsMapId);
 }
 
+function normalizeMapsLoader(html: string, mapsBrowserKey: string): string {
+  const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+
+  let keptLoader = false;
+
+  let replacedHtml = html.replace(scriptRegex, (match, attrsStr, innerContent) => {
+    const attrs = parseAttributes(attrsStr);
+    const src = attrs['src'];
+
+    if (src && src.includes('maps.googleapis.com/maps/api/js')) {
+      if (keptLoader) {
+        return '';
+      }
+
+      try {
+        const decodedSrc = src.replace(/&amp;/gi, '&');
+        const url = new URL(decodedSrc, 'https://maps.googleapis.com');
+        if (mapsBrowserKey) {
+          url.searchParams.set('key', mapsBrowserKey);
+        }
+        const currentKey = url.searchParams.get('key')?.trim();
+        if (!currentKey) {
+          return '';
+        }
+        url.searchParams.set('loading', 'async');
+        url.searchParams.set('v', 'beta');
+
+        const existingLibs = url.searchParams.get('libraries') || '';
+        const libSet = new Set(existingLibs.split(',').map(s => s.trim()).filter(Boolean));
+        libSet.add('maps');
+        libSet.add('marker');
+        libSet.add('places');
+        url.searchParams.set('libraries', Array.from(libSet).join(','));
+
+        keptLoader = true;
+        return `<script src="${escapeAttr(url.toString())}" async defer>${innerContent}</script>`;
+      } catch {
+        keptLoader = true;
+        return match;
+      }
+    }
+
+    return match;
+  });
+
+  if (!keptLoader) {
+    const hasGmpComponents = /<gmp-[a-zA-Z0-9\-]+/i.test(html);
+    if (hasGmpComponents && mapsBrowserKey) {
+      const url = new URL('https://maps.googleapis.com/maps/api/js');
+      url.searchParams.set('key', mapsBrowserKey);
+      url.searchParams.set('loading', 'async');
+      url.searchParams.set('v', 'beta');
+      url.searchParams.set('libraries', 'maps,marker,places');
+
+      const newScript = `<script src="${escapeAttr(url.toString())}" async defer></script>`;
+      if (/<\/head>/i.test(replacedHtml)) {
+        replacedHtml = replacedHtml.replace(/<\/head>/i, `\n${newScript}\n</head>`);
+      } else {
+        replacedHtml = newScript + '\n' + replacedHtml;
+      }
+    }
+  }
+
+  return replacedHtml;
+}
+
 function injectSafetyHeadContent(html: string, css: string): string {
   const withoutExistingCsp = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src *; media-src *;">`;
@@ -1399,6 +1465,8 @@ export function renderBusinessSite({
       }
       return imgTag;
     });
+
+    processedHtml = normalizeMapsLoader(processedHtml, mapsBrowserKey);
 
     const processedCss = replaceMapPlaceholders(cssContent, mapsBrowserKey, mapsMapId);
     let processedJs = typeof brand.page_js === 'string'

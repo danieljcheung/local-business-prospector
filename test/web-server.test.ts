@@ -3025,6 +3025,23 @@ test('web server: omp generation mode allows /api/sites generation without OPENA
     assert.ok(!siteHtml.includes('__GOOGLE_MAPS_BROWSER_API_KEY__'), 'API key placeholder must be replaced completely');
     assert.ok(!siteHtml.includes('__GOOGLE_MAPS_MAP_ID__'), 'Map ID placeholder must be replaced completely');
 
+    // Assert the served site includes the normalized Maps JS loader
+    assert.ok(
+      (() => {
+        const match = siteHtml.match(/<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["']/i);
+        if (!match) return false;
+        const params = new URLSearchParams(match[1].replace(/&amp;/g, '&').split('?')[1]);
+        const libs = params.get('libraries')?.split(',') ?? [];
+        return params.get('key') === 'test-browser-api-key-123' &&
+               params.get('loading') === 'async' &&
+               params.get('v') === 'beta' &&
+               libs.includes('maps') &&
+               libs.includes('marker') &&
+               libs.includes('places');
+      })(),
+      'Should include the normalized Google Maps JS loader script'
+    );
+
     // Check CSP headers updated for OMP/trusted sites
     const cspHeader = siteResponse.headers.get('content-security-policy');
     if (cspHeader) {

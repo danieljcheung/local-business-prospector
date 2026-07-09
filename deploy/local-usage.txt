@@ -74,7 +74,7 @@ Production Deployment & Environment Configuration
 - OMP_RPC_MODEL / OMP_RPC_FALLBACK_MODEL / OMP_RPC_THINKING / OMP_RPC_DISABLE_TOOLS / OMP_RPC_DISABLE_SKILLS / OMP_RPC_AUTO_APPROVE / OMP_RPC_SKILLS: OMP generation options forwarded to the worker or used by the local subprocess fallback.
 - OMP_RPC_COMMAND / OMP_RPC_TRANSPORT / OMP_RPC_ARGS: Local subprocess fallback only.
 - OMP_GENERATION_TIMEOUT_MS: Timeout for OMP worker/subprocess generation jobs in milliseconds. Defaults to 900000.
- - GOOGLE_MAPS_BROWSER_API_KEY: The API key embedded in the generated HTML for the Maps JavaScript API / Places UI Kit. This key must be browser-restricted and configured separately from the server's backend Places key (GOOGLE_MAPS_API_KEY) to prevent key exposure.
+ - GOOGLE_MAPS_BROWSER_API_KEY: The browser-restricted API key embedded in generated HTML for the Maps JavaScript API / Places UI Kit. Trusted generated pages with <gmp-*> Google Maps web components receive a normalized Maps JavaScript loader automatically when this key is configured; key-less loaders are omitted. Configure it separately from the server's backend Places key (GOOGLE_MAPS_API_KEY) to prevent key exposure.
  - GOOGLE_MAPS_MAP_ID: The optional map ID embedded in the generated HTML for customized Google Maps styling.
  - ALLOW_UNAUTHENTICATED_PUBLIC: Set to "true" to allow public access in "off" mode (never use in production).
 - ALLOWED_ORIGINS: Comma-separated browser origins allowed for CORS when served behind a reverse proxy.

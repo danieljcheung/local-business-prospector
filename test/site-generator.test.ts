@@ -2094,3 +2094,558 @@ test('renderBusinessSite in OMP/trusted mode output includes usable photo src at
   }, 'The generated script should execute/parse without syntax errors');
 });
 
+test('renderBusinessSite in OMP/trusted mode injects Google Maps API loader when <gmp-map> or <gmp-advanced-marker> is present and key is set', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  process.env.GOOGLE_MAPS_BROWSER_API_KEY = 'env-browser-key';
+  process.env.GOOGLE_MAPS_MAP_ID = 'env-map-id';
+
+  try {
+    const customBrand = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Test</title>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14" api-key="__GOOGLE_MAPS_BROWSER_API_KEY__" map-id="__GOOGLE_MAPS_MAP_ID__">
+                <gmp-advanced-marker position="37.4220,-122.0841" title="Test Location"></gmp-advanced-marker>
+              </gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const html = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand
+    });
+
+    // 1. Verify custom elements remain
+    assert.ok(html.includes('<gmp-map'), 'Should preserve gmp-map custom element');
+    assert.ok(html.includes('<gmp-advanced-marker'), 'Should preserve gmp-advanced-marker custom element');
+
+    // 2. Verify placeholders are replaced
+    assert.ok(html.includes('env-browser-key'), 'Should replace browser API key placeholder');
+    assert.ok(html.includes('env-map-id'), 'Should replace map ID placeholder');
+    assert.ok(!html.includes('__GOOGLE_MAPS_BROWSER_API_KEY__'), 'Should not have raw key placeholder left');
+    assert.ok(!html.includes('__GOOGLE_MAPS_MAP_ID__'), 'Should not have raw map ID placeholder left');
+
+    // 3. Verify exactly one Maps JS loader script is injected
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["'][^>]*>/gi;
+    const matches: string[] = [];
+    let match;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      matches.push(match[1]);
+    }
+    assert.strictEqual(matches.length, 1, 'Should inject exactly one Maps JS loader script');
+
+    // 4. Verify loader script has correct parameters
+    const params = new URLSearchParams(matches[0].replace(/&amp;/g, '&').split('?')[1]);
+    assert.strictEqual(params.get('key'), 'env-browser-key', 'Maps loader should use environment browser key');
+    assert.strictEqual(params.get('loading'), 'async', 'Maps loader should use loading=async');
+    assert.strictEqual(params.get('v'), 'beta', 'Maps loader should use v=beta');
+    const libs = params.get('libraries')?.split(',') ?? [];
+    assert.ok(libs.includes('maps'), 'Libraries should include maps');
+    assert.ok(libs.includes('marker'), 'Libraries should include marker');
+    assert.ok(libs.includes('places'), 'Libraries should include places');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
+test('renderBusinessSite in OMP/trusted mode injects Google Maps API loader using explicit arguments when environment is not set', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  delete process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  delete process.env.GOOGLE_MAPS_MAP_ID;
+
+  try {
+    const customBrand = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Test</title>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14" api-key="__GOOGLE_MAPS_BROWSER_API_KEY__" map-id="__GOOGLE_MAPS_MAP_ID__"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const html = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand,
+      googleMapsBrowserApiKey: 'explicit-arg-key',
+      googleMapsMapId: 'explicit-arg-map-id'
+    });
+
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["'][^>]*>/gi;
+    const matches: string[] = [];
+    let match;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      matches.push(match[1]);
+    }
+    assert.strictEqual(matches.length, 1, 'Should inject exactly one Maps JS loader script');
+
+    const params = new URLSearchParams(matches[0].replace(/&amp;/g, '&').split('?')[1]);
+    assert.strictEqual(params.get('key'), 'explicit-arg-key', 'Maps loader should use explicit argument browser key');
+    assert.strictEqual(params.get('loading'), 'async', 'Maps loader should use loading=async');
+    assert.strictEqual(params.get('v'), 'beta', 'Maps loader should use v=beta');
+    const libs = params.get('libraries')?.split(',') ?? [];
+    assert.ok(libs.includes('maps'), 'Libraries should include maps');
+    assert.ok(libs.includes('marker'), 'Libraries should include marker');
+    assert.ok(libs.includes('places'), 'Libraries should include places');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
+test('renderBusinessSite in OMP/trusted mode normalizes existing Maps loader without duplicating, overwriting key when browser key is provided', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  process.env.GOOGLE_MAPS_BROWSER_API_KEY = 'new-browser-key';
+  process.env.GOOGLE_MAPS_MAP_ID = 'new-map-id';
+
+  try {
+    const customBrand = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Test</title>
+            <script src="https://maps.googleapis.com/maps/api/js?key=old-existing-key&libraries=maps,geometry"></script>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14" api-key="__GOOGLE_MAPS_BROWSER_API_KEY__" map-id="__GOOGLE_MAPS_MAP_ID__"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const html = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand
+    });
+
+    // Verify exactly one Maps JS loader script in the output
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["'][^>]*>/gi;
+    const matches: string[] = [];
+    let match;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      matches.push(match[1]);
+    }
+    assert.strictEqual(matches.length, 1, 'Should keep only one Maps JS loader script');
+
+    const params = new URLSearchParams(matches[0].replace(/&amp;/g, '&').split('?')[1]);
+    assert.strictEqual(params.get('key'), 'new-browser-key', 'Existing key should be overwritten by the new browser key');
+    assert.strictEqual(params.get('loading'), 'async', 'Maps loader should use loading=async');
+    assert.strictEqual(params.get('v'), 'beta', 'Maps loader should use v=beta');
+    const libs = params.get('libraries')?.split(',') ?? [];
+    assert.ok(libs.includes('maps'), 'Libraries should preserve maps');
+    assert.ok(libs.includes('geometry'), 'Libraries should preserve geometry');
+    assert.ok(libs.includes('marker'), 'Libraries should add marker');
+    assert.ok(libs.includes('places'), 'Libraries should add places');
+    assert.strictEqual(libs.filter(l => l === 'maps').length, 1, 'No duplicate maps in libraries');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
+test('renderBusinessSite in OMP/trusted mode normalizes existing Maps loader without duplicating, preserving existing key when no browser key is provided', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  delete process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  delete process.env.GOOGLE_MAPS_MAP_ID;
+
+  try {
+    const customBrand = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Test</title>
+            <script src="https://maps.googleapis.com/maps/api/js?key=old-existing-key&libraries=maps"></script>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const html = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand
+    });
+
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["'][^>]*>/gi;
+    const matches: string[] = [];
+    let match;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      matches.push(match[1]);
+    }
+    assert.strictEqual(matches.length, 1, 'Should keep only one Maps JS loader script');
+
+    const params = new URLSearchParams(matches[0].replace(/&amp;/g, '&').split('?')[1]);
+    assert.strictEqual(params.get('key'), 'old-existing-key', 'Existing key should be preserved when no browser API key is provided');
+    assert.strictEqual(params.get('loading'), 'async', 'Maps loader should use loading=async');
+    assert.strictEqual(params.get('v'), 'beta', 'Maps loader should use v=beta');
+    const libs = params.get('libraries')?.split(',') ?? [];
+    assert.ok(libs.includes('maps'), 'Libraries should include maps');
+    assert.ok(libs.includes('marker'), 'Libraries should include marker');
+    assert.ok(libs.includes('places'), 'Libraries should include places');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
+test('renderBusinessSite in OMP/trusted mode does not inject a key-less Maps JS loader when no browser API key is provided and no loader exists', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  delete process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  delete process.env.GOOGLE_MAPS_MAP_ID;
+
+  try {
+    const customBrand = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Test</title>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const html = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand
+    });
+
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["']/i;
+    const hasLoader = scriptRegex.test(html);
+    assert.strictEqual(hasLoader, false, 'Should not inject any Maps JS loader script when no browser key is provided');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
+test('renderBusinessSite in OMP/trusted mode normalizes existing Maps loader containing HTML-escaped &amp; separators without producing amp; or amp%3B parameters', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  process.env.GOOGLE_MAPS_BROWSER_API_KEY = 'normalized-browser-key';
+  process.env.GOOGLE_MAPS_MAP_ID = 'normalized-map-id';
+
+  try {
+    const customBrand = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Ampersand Test</title>
+            <script src="https://maps.googleapis.com/maps/api/js?key=old-key&amp;libraries=maps&amp;v=beta&amp;loading=async"></script>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14" api-key="__GOOGLE_MAPS_BROWSER_API_KEY__" map-id="__GOOGLE_MAPS_MAP_ID__"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const html = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrand
+    });
+
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["'][^>]*>/gi;
+    const matches: string[] = [];
+    let match;
+    while ((match = scriptRegex.exec(html)) !== null) {
+      matches.push(match[1]);
+    }
+    assert.strictEqual(matches.length, 1, 'Should keep only one Maps JS loader script');
+
+    const rawUrl = matches[0];
+    assert.ok(!rawUrl.includes('amp%3B'), 'Should not contain URL-encoded amp%3B in URL');
+    assert.ok(!rawUrl.includes('amp&amp;'), 'Should not contain double HTML-escaped ampersands');
+    assert.ok(!rawUrl.includes('&amp;amp;'), 'Should not contain double HTML-escaped ampersands');
+
+    const params = new URLSearchParams(rawUrl.replace(/&amp;/g, '&').split('?')[1]);
+    assert.strictEqual(params.get('key'), 'normalized-browser-key', 'Key should be updated');
+    assert.strictEqual(params.get('loading'), 'async', 'Loading parameter should be preserved as async');
+    assert.strictEqual(params.get('v'), 'beta', 'Version parameter should be beta');
+
+    for (const key of params.keys()) {
+      assert.ok(!key.includes('amp'), `Parameter key should not contain amp: ${key}`);
+    }
+
+    const libs = params.get('libraries')?.split(',') ?? [];
+    assert.ok(libs.includes('maps'), 'Libraries should include maps');
+    assert.ok(libs.includes('marker'), 'Libraries should include marker');
+    assert.ok(libs.includes('places'), 'Libraries should include places');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
+test('renderBusinessSite in OMP/trusted mode removes existing Maps loader when it has an empty/absent key and no browser key is configured', () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  delete process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  delete process.env.GOOGLE_MAPS_MAP_ID;
+
+  try {
+    const customBrandEmptyKey = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps Empty Key Test</title>
+            <script src="https://maps.googleapis.com/maps/api/js?key=&amp;libraries=maps"></script>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const htmlEmptyKey = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrandEmptyKey
+    });
+
+    const scriptRegex = /<script\b[^>]*src=["'](https:\/\/maps\.googleapis\.com\/maps\/api\/js\?[^"']*)["']/i;
+    assert.strictEqual(scriptRegex.test(htmlEmptyKey), false, 'Should remove loader script if key is empty');
+
+    const customBrandNoKeyParam = {
+      voice: 'omp',
+      palette: validBrand.palette,
+      hero: validBrand.hero,
+      services: [],
+      about: validBrand.about,
+      reviewsIntro: '',
+      photosIntro: '',
+      photoPlan: [],
+      booking: validBrand.booking,
+      html: '',
+      css: '',
+      page_html: `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>OMP Maps No Key Test</title>
+            <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+          </head>
+          <body>
+            <main>
+              <gmp-map id="map" center="37.4220,-122.0841" zoom="14"></gmp-map>
+            </main>
+          </body>
+        </html>
+      `,
+      page_css: 'body { background: #fff; }',
+      trustedOmpOutput: true,
+      design_rationale: 'OMP custom layout rationale'
+    };
+
+    const htmlNoKeyParam = renderBusinessSite({
+      business: {
+        name: 'OMP Maps Biz',
+        reviews: [],
+        photoCandidates: [],
+        photoPlan: [],
+        weekday_hours: ''
+      } as unknown as MergedBusiness,
+      brand: customBrandNoKeyParam
+    });
+
+    assert.strictEqual(scriptRegex.test(htmlNoKeyParam), false, 'Should remove loader script if key parameter is absent');
+  } finally {
+    process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+  }
+});
+
