@@ -258,13 +258,34 @@ function decodeEscapedJsonCandidate(candidate: string): string | null {
   }
 }
 
+function parseBrandPlanValue(value: unknown, depth: number): BrandPlan {
+  if (typeof value === 'string' && depth < 3) {
+    return parseBrandPlanCleanText(value, depth + 1);
+  }
+
+  try {
+    return validateAndFormBrandPlan(value);
+  } catch (err) {
+    if (value && typeof value === 'object' && depth < 3) {
+      const record = value as Record<string, unknown>;
+      for (const key of ['brandPlan', 'extra', 'result', 'data', 'output']) {
+        if (key in record) {
+          try {
+            return parseBrandPlanValue(record[key], depth + 1);
+          } catch {
+            // Continue checking known wrapper keys before surfacing the direct
+            // validation failure for the parsed value.
+          }
+        }
+      }
+    }
+    throw err;
+  }
+}
+
 function parseBrandPlanCandidate(candidate: string, depth: number): BrandPlan {
   try {
-    const parsed = JSON.parse(candidate) as unknown;
-    if (typeof parsed === 'string' && depth < 3) {
-      return parseBrandPlanCleanText(parsed, depth + 1);
-    }
-    return validateAndFormBrandPlan(parsed);
+    return parseBrandPlanValue(JSON.parse(candidate) as unknown, depth);
   } catch (err) {
     const decoded = depth < 3 ? decodeEscapedJsonCandidate(candidate) : null;
     if (decoded) {

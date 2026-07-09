@@ -1591,3 +1591,42 @@ test('parseOmpBrandPlanFromText parses an escaped JSON object embedded in a code
 });
 
 
+test('parseOmpBrandPlanFromText accepts OMP action envelope with extra as a JSON object containing nested escaped quotes', () => {
+  const text = JSON.stringify({
+    action: "generate_brand_plan",
+    reason: "successful generation",
+    extra: {
+      page_html: '<div class="hero" data-options="{\\"theme\\":\\"dark\\"}">Hello</div>',
+      page_css: 'some-css',
+      page_js: 'const user = { name: "John \\"Doe\\"" };',
+      design_rationale: 'some-rationale'
+    }
+  });
+
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero" data-options="{\\"theme\\":\\"dark\\"}">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const user = { name: "John \\"Doe\\"" };');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
+test('parseOmpBrandPlanFromText accepts OMP action envelope with extra as an escaped JSON string containing nested escaped quotes', () => {
+  const innerJson = JSON.stringify({
+    page_html: '<div class="hero" data-options="{\\"theme\\":\\"dark\\"}">Hello</div>',
+    page_css: 'some-css',
+    page_js: 'const user = { name: "John \\"Doe\\"" };',
+    design_rationale: 'some-rationale'
+  });
+  const text = JSON.stringify({
+    action: "generate_brand_plan",
+    reason: "successful generation",
+    extra: innerJson
+  });
+
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero" data-options="{\\"theme\\":\\"dark\\"}">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const user = { name: "John \\"Doe\\"" };');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
