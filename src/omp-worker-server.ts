@@ -276,6 +276,22 @@ export async function handleOmpWorkerRequest(
   const pathname = urlStr.split('?')[0] || '/';
   const method = req.method || 'GET';
 
+  if (pathname === '/livez') {
+    if (method !== 'GET') {
+      res.writeHead(405, { 'Content-Type': 'text/plain' });
+      res.end('Method Not Allowed');
+      return;
+    }
+
+    if (!isConfigValid(env)) {
+      sendJson(res, 500, { status: 'error', error: 'Invalid configuration' });
+      return;
+    }
+
+    sendJson(res, 200, { status: 'ok' });
+    return;
+  }
+
   if (pathname === '/healthz') {
     if (method !== 'GET') {
       res.writeHead(405, { 'Content-Type': 'text/plain' });

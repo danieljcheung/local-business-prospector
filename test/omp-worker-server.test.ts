@@ -252,6 +252,45 @@ test('POST /healthz returns 405 Method Not Allowed', async () => {
   });
 });
 
+test('GET /livez returns 200 and status ok when config is valid without invoking execFile', async () => {
+  let execFileCalled = false;
+  const options = {
+    env: { OMP_WORKER_TOKEN: 'valid-token' },
+    execFile: (() => {
+      execFileCalled = true;
+      throw new Error('execFile should not be called');
+    }) as unknown as typeof childProcess.execFile
+  };
+
+  await withServer(options, async (url) => {
+    const res = await fetch(`${url}/livez`);
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+    assert.deepStrictEqual(body, { status: 'ok' });
+    assert.strictEqual(execFileCalled, false);
+  });
+});
+
+test('GET /livez returns 500 when config is invalid', async () => {
+  const options = {
+    env: { OMP_WORKER_TOKEN: '   ' }
+  };
+
+  await withServer(options, async (url) => {
+    const res = await fetch(`${url}/livez`);
+    assert.strictEqual(res.status, 500);
+    const body = await res.json();
+    assert.deepStrictEqual(body, { status: 'error', error: 'Invalid configuration' });
+  });
+});
+
+test('POST /livez returns 405 Method Not Allowed', async () => {
+  await withServer({}, async (url) => {
+    const res = await fetch(`${url}/livez`, { method: 'POST' });
+    assert.strictEqual(res.status, 405);
+  });
+});
+
 test('POST /v1/brand-plans enforces bearer auth when OMP_WORKER_TOKEN is configured', async () => {
   const options = {
     env: { OMP_WORKER_TOKEN: 'auth-token' }
