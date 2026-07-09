@@ -252,7 +252,8 @@ function decodeEscapedJsonCandidate(candidate: string): string | null {
   }
 
   try {
-    const stringLiteral = `"${candidate.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
+    const normalizedCandidate = candidate.replace(/\\([{}])/g, '$1');
+    const stringLiteral = `"${normalizedCandidate.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
     const decoded = JSON.parse(stringLiteral) as unknown;
     return typeof decoded === 'string' && decoded !== candidate ? decoded : null;
   } catch {

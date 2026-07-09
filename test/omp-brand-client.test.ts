@@ -1592,6 +1592,33 @@ test('parseOmpBrandPlanFromText parses an escaped JSON object embedded in a code
   assert.strictEqual(result.design_rationale, 'some-rationale');
 });
 
+test('parseOmpBrandPlanFromText accepts a JSON object body with backslash-escaped delimiters and property quotes', () => {
+  const text = '\\{\\"page_html\\":\\"<div class=\\\\\\"hero\\\\\\\">Hello</div>\\",\\"page_css\\":\\"some-css\\",\\"page_js\\":\\"const msg = \\\\\\\"Hello \\\\\\\\\\\\\\\"world\\\\\\\\\\\\\\\"\\\\\\\";\\",\\"design_rationale\\":\\"some-rationale\\"\\}';
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const msg = "Hello \\"world\\"";');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
+test('parseOmpBrandPlanFromText parses a JSON object with backslash-escaped delimiters and property quotes embedded in noisy text', () => {
+  const text = 'Some leading noise... \\{\\"page_html\\":\\"<div class=\\\\\\"hero\\\\\\\">Hello</div>\\",\\"page_css\\":\\"some-css\\",\\"page_js\\":\\"const msg = \\\\\\\"Hello \\\\\\\\\\\\\\\"world\\\\\\\\\\\\\\\"\\\\\\\";\\",\\"design_rationale\\":\\"some-rationale\\"\\} ...some trailing noise.';
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const msg = "Hello \\"world\\"";');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
+test('parseOmpBrandPlanFromText parses an escaped JSON object with backslash-escaped delimiters and property quotes within a code fence', () => {
+  const text = '```json\n\\{\\"page_html\\":\\"<div class=\\\\\\"hero\\\\\\\">Hello</div>\\",\\"page_css\\":\\"some-css\\",\\"page_js\\":\\"const msg = \\\\\\\"Hello \\\\\\\\\\\\\\\"world\\\\\\\\\\\\\\\"\\\\\\\";\\",\\"design_rationale\\":\\"some-rationale\\"\\}\n```';
+  const result = parseOmpBrandPlanFromText(text);
+  assert.strictEqual(result.page_html, '<div class="hero">Hello</div>');
+  assert.strictEqual(result.page_css, 'some-css');
+  assert.strictEqual(result.page_js, 'const msg = "Hello \\"world\\"";');
+  assert.strictEqual(result.design_rationale, 'some-rationale');
+});
+
 
 test('parseOmpBrandPlanFromText accepts OMP action envelope with extra as a JSON object containing nested escaped quotes', () => {
   const text = JSON.stringify({
