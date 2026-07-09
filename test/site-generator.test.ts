@@ -2785,3 +2785,59 @@ test('normalizeMaps injects fallback helper when inline JS dynamically creates g
   assert.strictEqual(firstIdx, lastIdx, 'Fallback script helper should only be injected once (idempotent)');
 });
 
+
+test('normalizeMaps injects server-side iframe inside map-wrapper when inline JS dynamically creates gmp-map and browser key is absent (Joe-shaped)', () => {
+  const html = `
+    <!doctype html>
+    <html>
+      <head>
+        <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+        <script>
+          window.initMap = function() {
+            const el = q('#map-wrapper');
+            const lat = 43.8341, lng = -79.3364;
+            // Simulated malformed generated JS with harmless escaped quote fragments
+            const malformed = "\\\"";
+            el.innerHTML = '<gmp-map center="' + lat + ',' + lng + '" zoom="16" class="map-style" style="border: 0;"></gmp-map>';
+          }
+        </script>
+      </head>
+      <body>
+        <div id="map-wrapper" class="map-wrapper-inner"></div>
+      </body>
+    </html>
+  `;
+
+  // 1. First normalization with empty keys
+  const result = normalizeMaps(html, '', '');
+
+  // Assert fallback helper is injected
+  assert.ok(result.includes('data-gmp-fallback="true"'), 'Should inject fallback helper script');
+
+  // Assert external key-less Maps loader is removed
+  assert.ok(!result.includes('src="https://maps.googleapis.com/maps/api/js'), 'Should remove key-less maps JS loader');
+
+  // Assert output includes an iframe inside/for map-wrapper with correct params
+  assert.ok(result.includes('<iframe'), 'Should insert iframe fallback');
+  assert.ok(
+    result.includes('q=43.8341%2C-79.3364') || result.includes('q=43.8341,-79.3364'),
+    'Iframe src should encode center coordinates'
+  );
+  assert.ok(result.includes('z=16'), 'Iframe src should include zoom=16');
+  assert.ok(result.includes('output=embed'), 'Iframe src should include output=embed');
+
+  // Assert the iframe is inside or associated with map-wrapper
+  assert.ok(
+    /id="map-wrapper"[^>]*>[\s\S]*?<iframe/i.test(result),
+    'Iframe should be injected inside/for map-wrapper'
+  );
+
+  // 2. Second normalization (Idempotence)
+  const result2 = normalizeMaps(result, '', '');
+  const marker = 'data-gmp-fallback="true"';
+  const firstIdx = result2.indexOf(marker);
+  const lastIdx = result2.lastIndexOf(marker);
+  assert.ok(firstIdx !== -1, 'Marker should be present');
+  assert.strictEqual(firstIdx, lastIdx, 'Fallback script helper should only be injected once (idempotent)');
+});
+

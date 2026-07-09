@@ -1402,6 +1402,68 @@ export function normalizeMaps(html: string, mapsBrowserKey: string, mapsMapId: s
       }
     }
   }
+  if (!mapsBrowserKey) {
+    const inlineScriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+    let match;
+    while ((match = inlineScriptRegex.exec(processedHtml)) !== null) {
+      const attrsStr = match[1];
+      const scriptText = match[2];
+      if (attrsStr.includes('data-gmp-fallback')) {
+        continue;
+      }
+
+      const cleanScript = scriptText.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+
+      const latMatch = cleanScript.match(/(?:\\?['"]?lat(?:itude)?\\?['"]?)\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+      const lngMatch = cleanScript.match(/(?:\\?['"]?(?:lng|lon|long(?:itude)?)\\?['"]?)\s*[:=]\s*(-?\d+(?:\.\d+)?)/i);
+      if (latMatch && lngMatch) {
+        const lat = parseFloat(latMatch[1]);
+        const lng = parseFloat(lngMatch[1]);
+
+        let zoom = 16;
+        const zoomMatch = cleanScript.match(/(?:\\?['"]?zoom\\?['"]?)\s*[:=]\s*(?:\\?['"]|\\?&quot;)?(\d+)/i);
+        if (zoomMatch) {
+          zoom = parseInt(zoomMatch[1], 10);
+        }
+
+        const targetMatch = cleanScript.match(/(?:q|querySelector|getElementById)\(\s*(?:\\?['"]|\\?&quot;)?([^'"\\&]+?)(?:\\?['"]|\\?&quot;)?\s*\)/i);
+        if (targetMatch) {
+          const target = targetMatch[1].trim();
+          const targetId = target.replace(/^[#.]/, '').trim();
+
+          if (targetId) {
+            const escapedTargetId = targetId.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+
+            let targetElementRegex = new RegExp(
+              '<([a-zA-Z0-9\\-]+)\\b([^>]*\\bid\\s*=\\s*(?:\\\\?[\'"]|\\\\?&quot;)?' + escapedTargetId + '\\b[^>]*)>([\\s\\S]*?)<\\/\\1>',
+              'i'
+            );
+            let elemMatch = processedHtml.match(targetElementRegex);
+
+            if (!elemMatch) {
+              targetElementRegex = new RegExp(
+                '<([a-zA-Z0-9\\-]+)\\b([^>]*\\bclass\\s*=\\s*(?:\\\\?[\'"]|\\\\?&quot;)?[^>]*?\\b' + escapedTargetId + '\\b[^>]*)>([\\s\\S]*?)<\\/\\1>',
+                'i'
+              );
+              elemMatch = processedHtml.match(targetElementRegex);
+            }
+
+            if (elemMatch) {
+              const [fullMatch, tagName, attrs, innerContent] = elemMatch;
+
+              if (!innerContent.includes('<iframe') && !innerContent.includes('&lt;iframe')) {
+                const iframeSrc = `https://www.google.com/maps?q=${encodeURIComponent(lat + ',' + lng)}&z=${encodeURIComponent(zoom)}&output=embed`;
+                const iframeHtml = `<iframe src="${escapeAttr(iframeSrc)}" title="Google Maps location" loading="lazy" referrerpolicy="no-referrer-when-downgrade" style="width:100%;height:100%;min-height:320px;border:0;display:block;"></iframe>`;
+
+                const newElementHtml = `<${tagName} ${attrs}>${iframeHtml}</${tagName}>`;
+                processedHtml = processedHtml.replace(fullMatch, newElementHtml);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   if (!mapsBrowserKey && !processedHtml.includes('data-gmp-fallback="true"')) {
     let hasEvidence = false;
     const scriptTagRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;

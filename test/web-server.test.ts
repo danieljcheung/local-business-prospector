@@ -4198,6 +4198,15 @@ test('web server serves site HTML with dynamic iframe fallback and CSP frame-src
     // 2. Assert keyless external loader is removed
     assert.ok(!html.includes('src="https://maps.googleapis.com/maps/api/js'), 'Should remove external maps JS loader');
 
+    // 2b. Assert server-side iframe is injected inside map-container
+    assert.ok(html.includes('<iframe'), 'Should include iframe fallback');
+    assert.ok(html.includes('q=37.422%2C-122.0841') || html.includes('q=37.422,-122.0841'), 'Iframe src should encode center coordinates');
+    assert.ok(html.includes('z=16'), 'Iframe src should include zoom=16');
+    assert.ok(html.includes('output=embed'), 'Iframe src should include output=embed');
+    assert.ok(
+      /id="map-container"[^>]*>[\s\S]*?<iframe/i.test(html),
+      'Iframe should be injected inside/for map-container'
+    );
     // 3. Assert Content-Security-Policy header allows frame-src for Google Maps
     const csp = response.headers.get('content-security-policy') || '';
     assert.ok(csp.includes("frame-src"), 'CSP should include frame-src directive');
