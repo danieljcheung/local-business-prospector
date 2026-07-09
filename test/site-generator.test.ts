@@ -2793,6 +2793,7 @@ test('normalizeMaps injects server-side iframe inside map-wrapper when inline JS
       <head>
         <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
         <script>
+          const q = s => document.querySelector(s);
           window.initMap = function() {
             const el = q('#map-wrapper');
             const lat = 43.8341, lng = -79.3364;

@@ -4161,9 +4161,10 @@ test('web server serves site HTML with dynamic iframe fallback and CSP frame-src
         <title>Dynamic Fallback Test</title>
         <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
         <script>
+          const q = s => document.querySelector(s);
           const lat = 37.4220;
           const lng = -122.0841;
-          const el = document.getElementById('map-container');
+          const el = q('#map-container');
           el.innerHTML = '<gmp-map center="' + lat + ',' + lng + '" zoom="16"></gmp-map>';
         </script>
       </head>
