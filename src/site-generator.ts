@@ -1402,6 +1402,88 @@ export function normalizeMaps(html: string, mapsBrowserKey: string, mapsMapId: s
       }
     }
   }
+  if (!mapsBrowserKey && !processedHtml.includes('data-gmp-fallback="true"')) {
+    let hasEvidence = false;
+    const scriptTagRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+    let match;
+    while ((match = scriptTagRegex.exec(processedHtml)) !== null) {
+      const fullScript = match[0];
+      const scriptText = match[1];
+      if (
+        scriptText.includes('<gmp-map') ||
+        scriptText.includes('gmp-map') ||
+        scriptText.includes('maps.googleapis.com/maps/api/js') ||
+        scriptText.includes('maps.googleapis.com') ||
+        fullScript.includes('maps.googleapis.com')
+      ) {
+        hasEvidence = true;
+        break;
+      }
+    }
+
+    if (hasEvidence) {
+      const fallbackScript = `<script data-gmp-fallback="true">
+(function() {
+  function replaceMap(el) {
+    if (el.dataset.gmpReplaced) return;
+    const center = el.getAttribute('center');
+    if (!center) return;
+    const parts = center.split(',').map(function(s) { return s.trim(); });
+    if (parts.length !== 2) return;
+    const lat = parseFloat(parts[0]);
+    const lng = parseFloat(parts[1]);
+    if (isNaN(lat) || isNaN(lng)) return;
+    let zoom = 14;
+    const zoomAttr = el.getAttribute('zoom');
+    if (zoomAttr) {
+      const z = parseInt(zoomAttr, 10);
+      if (!isNaN(z)) zoom = z;
+    }
+    el.dataset.gmpReplaced = 'true';
+    const iframe = document.createElement('iframe');
+    iframe.src = 'https://www.google.com/maps?q=' + encodeURIComponent(lat + ',' + lng) + '&z=' + zoom + '&output=embed';
+    ['id', 'class', 'style', 'width', 'height', 'title', 'aria-label'].forEach(function(attr) {
+      const val = el.getAttribute(attr);
+      if (val !== null) iframe.setAttribute(attr, val);
+    });
+    if (!iframe.getAttribute('style')) {
+      iframe.setAttribute('style', 'width:100%;height:100%;min-height:320px;border:0;display:block;');
+    }
+    iframe.setAttribute('loading', 'lazy');
+    iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+    if (el.parentNode) {
+      el.parentNode.replaceChild(iframe, el);
+    }
+  }
+  function scan() {
+    var elements = document.querySelectorAll('gmp-map[center]');
+    for (var i = 0; i < elements.length; i++) {
+      replaceMap(elements[i]);
+    }
+  }
+  scan();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scan);
+  }
+  window.addEventListener('load', scan);
+  if (typeof MutationObserver !== 'undefined') {
+    var observer = new MutationObserver(scan);
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['center']
+    });
+  }
+})();
+</script>`;
+      if (/<\/body>/i.test(processedHtml)) {
+        processedHtml = processedHtml.replace(/<\/body>/i, `\n${fallbackScript}\n</body>`);
+      } else {
+        processedHtml = processedHtml + '\n' + fallbackScript;
+      }
+    }
+  }
 
   return processedHtml;
 }

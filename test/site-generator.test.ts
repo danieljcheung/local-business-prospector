@@ -2736,3 +2736,52 @@ test('normalizeMaps keeps <gmp-map>, normalizes maps JS loader, and fills map-id
   assert.strictEqual(url.searchParams.get('v'), 'beta', 'Loader version should be beta');
 });
 
+test('normalizeMaps injects fallback helper when inline JS dynamically creates gmp-map without key, avoids duplicates, and removes keyless loader', () => {
+  const html = `
+    <!doctype html>
+    <html>
+      <head>
+        <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+        <script>
+          const lat = 37.4220;
+          const lng = -122.0841;
+          const el = document.getElementById('map-container');
+          el.innerHTML = '<gmp-map center="' + lat + ',' + lng + '" zoom="16" style="width: 100%; height: 300px;"></gmp-map>';
+          const key = '';
+          if (key) {
+            const script = document.createElement('script');
+            script.src = 'https://maps.googleapis.com/maps/api/js?key=' + key + '&libraries=maps';
+            document.head.appendChild(script);
+          } else {
+            initMap();
+          }
+        </script>
+      </head>
+      <body>
+        <div id="map-container"></div>
+      </body>
+    </html>
+  `;
+
+  // 1. First normalization with empty keys
+  const result = normalizeMaps(html, '', '');
+
+  // Assert fallback helper is injected
+  assert.ok(result.includes('data-gmp-fallback="true"'), 'Should inject the fallback helper script marked with data-gmp-fallback="true"');
+  assert.ok(result.includes('replaceMap'), 'Should contain the replaceMap helper function');
+  assert.ok(result.includes('MutationObserver'), 'Should contain MutationObserver for dynamic scanning');
+
+  // Assert external key-less Maps loader is removed
+  assert.ok(!result.includes('src="https://maps.googleapis.com/maps/api/js'), 'Should remove key-less maps JS loader');
+
+  // 2. Second normalization (Idempotence)
+  const result2 = normalizeMaps(result, '', '');
+
+  // Count occurrences of data-gmp-fallback="true"
+  const marker = 'data-gmp-fallback="true"';
+  const firstIdx = result2.indexOf(marker);
+  const lastIdx = result2.lastIndexOf(marker);
+  assert.ok(firstIdx !== -1, 'Marker should be present');
+  assert.strictEqual(firstIdx, lastIdx, 'Fallback script helper should only be injected once (idempotent)');
+});
+

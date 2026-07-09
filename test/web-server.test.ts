@@ -4143,3 +4143,75 @@ test('web server serves existing site HTML with iframe fallback and CSP frame-sr
   }
 });
 
+test('web server serves site HTML with dynamic iframe fallback and CSP frame-src when browser key is absent', async () => {
+  const originalEnvBrowserKey = process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  const originalEnvMapId = process.env.GOOGLE_MAPS_MAP_ID;
+
+  delete process.env.GOOGLE_MAPS_BROWSER_API_KEY;
+  delete process.env.GOOGLE_MAPS_MAP_ID;
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-serve-dynamic-fallback-'));
+  const slugDir = path.join(tempDir, 'test-dynamic-fallback-business');
+  await fs.mkdir(slugDir, { recursive: true });
+
+  const originalHtml = `
+    <!doctype html>
+    <html>
+      <head>
+        <title>Dynamic Fallback Test</title>
+        <script src="https://maps.googleapis.com/maps/api/js?libraries=maps"></script>
+        <script>
+          const lat = 37.4220;
+          const lng = -122.0841;
+          const el = document.getElementById('map-container');
+          el.innerHTML = '<gmp-map center="' + lat + ',' + lng + '" zoom="16"></gmp-map>';
+        </script>
+      </head>
+      <body>
+        <div id="map-container"></div>
+      </body>
+    </html>
+  `;
+  await fs.writeFile(path.join(slugDir, 'index.html'), originalHtml, 'utf8');
+
+  const testEnv = {
+    PLACES_FIXTURE: placesFixturePath,
+    DETAILS_FIXTURE: detailsFixturePath,
+    PHOTO_FIXTURE: photoFixturePath,
+    LLM_FIXTURE: llmFixturePath,
+    SITES_OUT: tempDir
+  };
+
+  const server = createWebServer({ env: testEnv, outputDir: tempDir });
+  const baseUrl = await listen(server);
+
+  try {
+    const response = await fetch(`${baseUrl}/sites/test-dynamic-fallback-business/index.html`);
+    assert.strictEqual(response.status, 200);
+
+    const html = await response.text();
+
+    // 1. Assert fallback script helper is injected
+    assert.ok(html.includes('data-gmp-fallback="true"'), 'Should inject fallback helper script');
+    assert.ok(html.includes('replaceMap'), 'Should include replaceMap helper logic');
+
+    // 2. Assert keyless external loader is removed
+    assert.ok(!html.includes('src="https://maps.googleapis.com/maps/api/js'), 'Should remove external maps JS loader');
+
+    // 3. Assert Content-Security-Policy header allows frame-src for Google Maps
+    const csp = response.headers.get('content-security-policy') || '';
+    assert.ok(csp.includes("frame-src"), 'CSP should include frame-src directive');
+    assert.ok(csp.includes('https://www.google.com') || csp.includes('https://maps.google.com'), 'CSP frame-src should allow google/maps.google domains');
+  } finally {
+    await close(server);
+    await fs.rm(tempDir, { recursive: true, force: true });
+
+    if (originalEnvBrowserKey !== undefined) {
+      process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
+    }
+    if (originalEnvMapId !== undefined) {
+      process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
+    }
+  }
+});
+
