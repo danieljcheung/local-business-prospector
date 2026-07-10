@@ -616,7 +616,6 @@ test('static frontend UI source strings for filters, bulk actions, and readiness
     'Call Tracking',
     'Priority',
     'Assigned To',
-    'Assigned to',
     'Call Tracking Failed'
   ];
 

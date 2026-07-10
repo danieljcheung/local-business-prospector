@@ -218,6 +218,15 @@ function numericValue(value: string | number | null | undefined, fallback = -1):
 export default function App() {
   // Search Form State
   const [area, setArea] = useState<string>('')
+  // Custom Accessibility and Toolbar States
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(false)
+  const [shouldFocusResults, setShouldFocusResults] = useState<boolean>(false)
+  const [isMac, setIsMac] = useState<boolean>(false)
+
+  const resultsHeadingRef = React.useRef<HTMLHeadingElement | null>(null)
+  const topSearchInputRef = React.useRef<HTMLInputElement | null>(null)
+  const modalRef = React.useRef<HTMLDivElement | null>(null)
+  const modalTriggerRef = React.useRef<HTMLElement | null>(null)
   // Polished Dashboard States
   const [activeTab, setActiveTab] = useState<'dashboard' | 'find_leads' | 'saved_searches'>('dashboard')
   const [activeProspectId, setActiveProspectId] = useState<string | null>(null)
@@ -310,6 +319,84 @@ export default function App() {
   const [currentDiagnostics, setCurrentDiagnostics] = useState<Diagnostics | null>(null)
   const [siteDataLoadingStates, setSiteDataLoadingStates] = useState<Record<string, boolean>>({})
   const [siteDataErrorStates, setSiteDataErrorStates] = useState<Record<string, string | null>>({})
+
+  useEffect(() => {
+    if (typeof navigator !== 'undefined') {
+      setIsMac(/Mac|iPod|iPhone|iPad/.test(navigator.userAgent || navigator.platform))
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault()
+        topSearchInputRef.current?.focus()
+        topSearchInputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', handleGlobalKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (shouldFocusResults && resultsHeadingRef.current) {
+      resultsHeadingRef.current.focus()
+      setShouldFocusResults(false)
+    }
+  }, [shouldFocusResults])
+
+  useEffect(() => {
+    if (!viewingSiteDataId) return
+
+    // Store trigger element
+    modalTriggerRef.current = document.activeElement as HTMLElement
+
+    // Focus close button initially
+    const timer = setTimeout(() => {
+      if (modalRef.current) {
+        const elements = modalRef.current.querySelectorAll<HTMLElement>(
+          'button, a, select, textarea, input, [tabindex]:not([tabindex="-1"])'
+        )
+        if (elements.length > 0) {
+          elements[0].focus()
+        }
+      }
+    }, 50)
+
+    const handleModalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setViewingSiteDataId(null)
+      } else if (e.key === 'Tab' && modalRef.current) {
+        const elements = modalRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+        if (elements.length > 0) {
+          const first = elements[0]
+          const last = elements[elements.length - 1]
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault()
+            last.focus()
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault()
+            first.focus()
+          }
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleModalKeyDown)
+
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('keydown', handleModalKeyDown)
+      if (modalTriggerRef.current) {
+        modalTriggerRef.current.focus()
+        modalTriggerRef.current = null
+      }
+    }
+  }, [viewingSiteDataId])
 
   useEffect(() => {
     if (activeProspectId) {
@@ -600,6 +687,8 @@ export default function App() {
       setSearchId(data.searchId)
       setBusinesses(data.businesses || [])
       setQueryPlan(data.queryPlan || null)
+      setActiveTab('dashboard')
+      setShouldFocusResults(true)
       setGlobalStatus({
         text: `Successfully found ${data.businesses?.length || 0} businesses.`,
         type: 'success'
@@ -1533,6 +1622,42 @@ export default function App() {
     return businesses.filter(b => (b.lead_score || 0) >= 80).length
   }, [businesses])
 
+  const activeAdvancedFiltersCount = React.useMemo(() => {
+    return [
+      filterMinRating !== 'all',
+      filterMinReviews !== 'all',
+      !filterIncludeClosed,
+      filterPhone !== 'all',
+      filterGenStatus !== 'all',
+      filterWebsiteType !== 'all',
+      filterBookingApp !== 'all',
+      filterCallStatus !== 'all',
+      filterReservable !== 'all'
+    ].filter(Boolean).length
+  }, [
+    filterMinRating,
+    filterMinReviews,
+    filterIncludeClosed,
+    filterPhone,
+    filterGenStatus,
+    filterWebsiteType,
+    filterBookingApp,
+    filterCallStatus,
+    filterReservable
+  ])
+
+  const handleResetAdvancedFilters = () => {
+    setFilterMinRating('all')
+    setFilterMinReviews('all')
+    setFilterIncludeClosed(true)
+    setFilterPhone('all')
+    setFilterGenStatus('all')
+    setFilterWebsiteType('all')
+    setFilterBookingApp('all')
+    setFilterCallStatus('all')
+    setFilterReservable('all')
+  }
+
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex font-sans">
       {/* Left Sidebar */}
@@ -1607,6 +1732,7 @@ export default function App() {
           <div className="w-full max-w-md relative flex items-center bg-slate-950 border border-slate-800 rounded-lg h-10 px-3 hover:border-slate-700 transition-colors">
             <Search className="h-4 w-4 text-slate-500" />
             <input
+              ref={topSearchInputRef}
               type="text"
               id="top-search-input"
               value={area}
@@ -1618,9 +1744,10 @@ export default function App() {
               }}
               placeholder={area.trim() ? `Search ${area.trim()}...` : 'Search area...'}
               className="flex-1 bg-transparent border-none outline-none focus:ring-0 text-slate-200 text-xs ml-2 cursor-text"
+              aria-label="Search area"
             />
             <kbd className="text-[10px] bg-slate-900 border border-slate-800 text-slate-400 font-mono px-1.5 py-0.5 rounded shadow-sm shrink-0">
-              ⌘ K
+              {isMac ? '⌘ K' : 'Ctrl K'}
             </kbd>
           </div>
 
@@ -1628,7 +1755,10 @@ export default function App() {
           <div className="flex items-center gap-4 relative">
             <button
               onClick={() => setShowStatusPopover(!showStatusPopover)}
-              className="relative h-9 w-9 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-center hover:bg-slate-900 transition-colors"
+              aria-label="Notification Hub"
+              aria-expanded={showStatusPopover}
+              aria-haspopup="true"
+              className="relative h-9 w-9 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-center hover:bg-slate-900 transition-colors focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
             >
               <Bell className="h-4 w-4 text-slate-400" />
               {(globalStatus || Object.keys(generatingState).length > 0 || currentDiagnostics) && (
@@ -1640,7 +1770,11 @@ export default function App() {
               <div className="absolute right-0 top-12 w-85 bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-2xl z-50 space-y-4 text-left text-slate-205">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-300">Notification Hub</span>
-                  <button onClick={() => setShowStatusPopover(false)} className="text-slate-500 hover:text-white">
+                  <button
+                    onClick={() => setShowStatusPopover(false)}
+                    className="text-slate-500 hover:text-white focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none rounded p-0.5"
+                    aria-label="Close Notification Hub"
+                  >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
@@ -1759,6 +1893,34 @@ export default function App() {
 
           {activeTab === 'dashboard' && (
             <>
+              {businesses.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 px-4 text-center max-w-xl mx-auto space-y-6">
+                  <div className="h-16 w-16 rounded-full bg-indigo-950 flex items-center justify-center text-indigo-400 border border-indigo-900 shadow-md">
+                    <LayoutDashboard className="h-8 w-8" />
+                  </div>
+                  <div className="space-y-2">
+                    <h2 className="text-xl font-bold text-white">Welcome to the Business Prospector</h2>
+                    <p className="text-sm text-slate-400 leading-relaxed">
+                      Discover local businesses, analyze their websites, generate custom high-performance landing page drafts, and track your outreach campaigns all in one place.
+                    </p>
+                  </div>
+                  <div className="p-4 bg-slate-900/50 border border-slate-800 rounded-xl w-full text-left space-y-3">
+                    <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">How to get started:</h3>
+                    <ul className="text-xs text-slate-400 space-y-2 list-disc list-inside">
+                      <li>Switch to the <span className="text-indigo-400 font-semibold">Find Leads</span> tab to search by city/area and category.</li>
+                      <li>Run a search to fetch live business listings and technology stacks.</li>
+                      <li>Review findings on this dashboard, draft websites, and track your calls.</li>
+                    </ul>
+                  </div>
+                  <Button
+                    onClick={() => setActiveTab('find_leads')}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm px-6 py-2 shadow-lg cursor-pointer"
+                  >
+                    Get Started: Find Leads
+                  </Button>
+                </div>
+              ) : (
+                <>
               {/* KPI Cards Row */}
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <Card className="bg-slate-900 border-slate-800 p-4 flex flex-col justify-between hover:border-slate-700 transition-all shadow-sm">
@@ -1848,6 +2010,14 @@ export default function App() {
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
                 {/* Left/Center Column: Prospect List */}
                 <div className="xl:col-span-2 space-y-6">
+                  {/* Results Heading Landmark */}
+                  <h2
+                    ref={resultsHeadingRef}
+                    tabIndex={-1}
+                    className="text-sm font-bold text-white focus:outline-none uppercase tracking-wider scroll-mt-6"
+                  >
+                    Prospecting Results in {displayArea}
+                  </h2>
                   {/* Bulk Actions Panel */}
                   {totalFound > 0 && (
                     <Card className="bg-slate-900 border-slate-800 p-4 flex flex-col gap-4 shadow-sm">
@@ -1998,8 +2168,10 @@ export default function App() {
                       </div>
 
                       {/* Sorting Selection & View Switch */}
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="sort-select" className="text-xs text-slate-400 font-medium shrink-0">Sort:</label>
                         <select
+                          id="sort-select"
                           value={sortKey}
                           onChange={(e) => setSortKey(e.target.value)}
                           className="text-xs bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-300"
@@ -2036,142 +2208,189 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Additional Advanced Filters */}
-                    <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 pt-2 border-t border-slate-800 text-xs">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Min Rating</label>
-                        <select
-                          value={filterMinRating}
-                          onChange={(e) => setFilterMinRating(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
+                    {/* Disclosure Control */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/60 pt-3">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
+                          className="text-xs bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-900 flex items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          aria-expanded={showAdvancedFilters}
+                          aria-controls="advanced-filters-panel"
                         >
-                          <option value="all">Any Rating</option>
-                          <option value="3">3.0+ Stars</option>
-                          <option value="4">4.0+ Stars</option>
-                          <option value="4.5">4.5+ Stars</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Min Reviews</label>
-                        <select
-                          value={filterMinReviews}
-                          onChange={(e) => setFilterMinReviews(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="all">Any Count</option>
-                          <option value="10">10+ reviews</option>
-                          <option value="50">50+ reviews</option>
-                          <option value="100">100+ reviews</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Open Status</label>
-                        <select
-                          value={filterIncludeClosed ? 'include' : 'open_only'}
-                          onChange={(e) => setFilterIncludeClosed(e.target.value === 'include')}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="include">Include Closed</option>
-                          <option value="open_only">Open Only</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Contact</label>
-                        <select
-                          value={filterPhone}
-                          onChange={(e) => setFilterPhone(e.target.value as 'all' | 'has_phone' | 'no_phone')}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="all">All Contacts</option>
-                          <option value="has_phone">Has Phone</option>
-                          <option value="no_phone">No Phone</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Generation</label>
-                        <select
-                          value={filterGenStatus}
-                          onChange={(e) => setFilterGenStatus(e.target.value as 'all' | 'generated' | 'not_generated' | 'failed')}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="all">All Status</option>
-                          <option value="generated">Drafted</option>
-                          <option value="not_generated">Pending</option>
-                          <option value="failed">Failed</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Website Stack</label>
-                        <select
-                          value={filterWebsiteType}
-                          onChange={(e) => setFilterWebsiteType(e.target.value)}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="all">All Website Types</option>
-                          <option value="None">No Website</option>
-                          <option value="Custom website">Custom Website</option>
-                          <option value="Social profile">Social Profile</option>
-                          <option value="Site builder">Site Builder</option>
-                          <option value="Booking service">Booking Service</option>
-                          <option value="Wordpress">WordPress</option>
-                          <option value="Squarespace">Squarespace</option>
-                          <option value="Wix">Wix</option>
-                          <option value="Shopify">Shopify</option>
-                          <option value="Custom">Custom Stack</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Booking App</label>
-                        <select
-                          value={filterBookingApp}
-                          onChange={(e) => setFilterBookingApp(e.target.value)}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="all">All Booking Apps</option>
-                          <option value="Setmore">Setmore</option>
-                          <option value="Calendly">Calendly</option>
-                          <option value="Acuity">Acuity</option>
-                          <option value="Squire">Squire</option>
-                          <option value="Other">Other</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Call Tracking</label>
-                        <select
-                          value={filterCallStatus}
-                          onChange={(e) => setFilterCallStatus(e.target.value)}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        >
-                          <option value="all">All Call Statuses</option>
-                          <option value="not_called">Not Called</option>
-                          <option value="queued">Queued</option>
-                          <option value="called">Called</option>
-                          <option value="follow_up">Follow Up</option>
-                          <option value="interested">Interested</option>
-                          <option value="not_interested">Not Interested</option>
-                          <option value="do_not_call">Do Not Call</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-semibold text-slate-500 block">Reservations</label>
-                        <select
-                          value={filterReservable}
-                          onChange={(e) => setFilterReservable(e.target.value as 'all' | 'supports_reservations')}
-                          className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium"
-                        >
-                          <option value="all">Any Reservation Status</option>
-                          <option value="supports_reservations">Supports Reservations</option>
-                        </select>
+                          <span>Advanced Filters</span>
+                          {activeAdvancedFiltersCount > 0 && (
+                            <span className="bg-indigo-600 text-white rounded-full text-[10px] px-1.5 py-0.2 font-bold ml-1">
+                              {activeAdvancedFiltersCount}
+                            </span>
+                          )}
+                          {showAdvancedFilters ? <ChevronUp className="h-3.5 w-3.5 ml-1" /> : <ChevronDown className="h-3.5 w-3.5 ml-1" />}
+                        </Button>
+                        {activeAdvancedFiltersCount > 0 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleResetAdvancedFilters}
+                            className="text-xs text-rose-400 hover:text-rose-300 hover:bg-transparent"
+                          >
+                            Reset Filters
+                          </Button>
+                        )}
                       </div>
                     </div>
+
+                    {showAdvancedFilters && (
+                      <div
+                        id="advanced-filters-panel"
+                        className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 pt-3 border-t border-slate-800 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <label htmlFor="filter-min-rating" className="text-[10px] font-semibold text-slate-500 block">Min Rating</label>
+                          <select
+                            id="filter-min-rating"
+                            value={filterMinRating}
+                            onChange={(e) => setFilterMinRating(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">Any Rating</option>
+                            <option value="3">3.0+ Stars</option>
+                            <option value="4">4.0+ Stars</option>
+                            <option value="4.5">4.5+ Stars</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-min-reviews" className="text-[10px] font-semibold text-slate-500 block">Min Reviews</label>
+                          <select
+                            id="filter-min-reviews"
+                            value={filterMinReviews}
+                            onChange={(e) => setFilterMinReviews(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">Any Count</option>
+                            <option value="10">10+ reviews</option>
+                            <option value="50">50+ reviews</option>
+                            <option value="100">100+ reviews</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-open-status" className="text-[10px] font-semibold text-slate-500 block">Open Status</label>
+                          <select
+                            id="filter-open-status"
+                            value={filterIncludeClosed ? 'include' : 'open_only'}
+                            onChange={(e) => setFilterIncludeClosed(e.target.value === 'include')}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="include">Include Closed</option>
+                            <option value="open_only">Open Only</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-phone" className="text-[10px] font-semibold text-slate-500 block">Contact</label>
+                          <select
+                            id="filter-phone"
+                            value={filterPhone}
+                            onChange={(e) => setFilterPhone(e.target.value as 'all' | 'has_phone' | 'no_phone')}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">All Contacts</option>
+                            <option value="has_phone">Has Phone</option>
+                            <option value="no_phone">No Phone</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-gen-status" className="text-[10px] font-semibold text-slate-500 block">Generation</label>
+                          <select
+                            id="filter-gen-status"
+                            value={filterGenStatus}
+                            onChange={(e) => setFilterGenStatus(e.target.value as 'all' | 'generated' | 'not_generated' | 'failed')}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">All Status</option>
+                            <option value="generated">Drafted</option>
+                            <option value="not_generated">Pending</option>
+                            <option value="failed">Failed</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-website-type" className="text-[10px] font-semibold text-slate-500 block">Website Stack</label>
+                          <select
+                            id="filter-website-type"
+                            value={filterWebsiteType}
+                            onChange={(e) => setFilterWebsiteType(e.target.value)}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">All Website Types</option>
+                            <option value="None">No Website</option>
+                            <option value="Custom website">Custom Website</option>
+                            <option value="Social profile">Social Profile</option>
+                            <option value="Site builder">Site Builder</option>
+                            <option value="Booking service">Booking Service</option>
+                            <option value="Wordpress">WordPress</option>
+                            <option value="Squarespace">Squarespace</option>
+                            <option value="Wix">Wix</option>
+                            <option value="Shopify">Shopify</option>
+                            <option value="Custom">Custom Stack</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-booking-app" className="text-[10px] font-semibold text-slate-500 block">Booking App</label>
+                          <select
+                            id="filter-booking-app"
+                            value={filterBookingApp}
+                            onChange={(e) => setFilterBookingApp(e.target.value)}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">All Booking Apps</option>
+                            <option value="Setmore">Setmore</option>
+                            <option value="Calendly">Calendly</option>
+                            <option value="Acuity">Acuity</option>
+                            <option value="Squire">Squire</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-call-status" className="text-[10px] font-semibold text-slate-500 block">Call Tracking</label>
+                          <select
+                            id="filter-call-status"
+                            value={filterCallStatus}
+                            onChange={(e) => setFilterCallStatus(e.target.value)}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          >
+                            <option value="all">All Call Statuses</option>
+                            <option value="not_called">Not Called</option>
+                            <option value="queued">Queued</option>
+                            <option value="called">Called</option>
+                            <option value="follow_up">Follow Up</option>
+                            <option value="interested">Interested</option>
+                            <option value="not_interested">Not Interested</option>
+                            <option value="do_not_call">Do Not Call</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor="filter-reservable" className="text-[10px] font-semibold text-slate-500 block">Reservations</label>
+                          <select
+                            id="filter-reservable"
+                            value={filterReservable}
+                            onChange={(e) => setFilterReservable(e.target.value as 'all' | 'supports_reservations')}
+                            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 font-medium focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                          >
+                            <option value="all">Any Reservation Status</option>
+                            <option value="supports_reservations">Supports Reservations</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Prospects Results Area */}
@@ -2228,8 +2447,7 @@ export default function App() {
                           return (
                             <Card
                               key={placeId}
-                              onClick={() => setActiveProspectId(placeId)}
-                              className={`bg-slate-900 border-slate-800 shadow-sm flex flex-col justify-between hover:border-slate-700 transition-all cursor-pointer ${
+                              className={`bg-slate-900 border-slate-800 shadow-sm flex flex-col justify-between hover:border-slate-700 transition-all ${
                                 selectedPlaceIds.has(placeId) ? 'ring-1 ring-indigo-500' : ''
                               } ${isActive ? 'border-indigo-600 bg-slate-900/90 shadow-md ring-1 ring-indigo-600/50' : ''}`}
                             >
@@ -2269,8 +2487,18 @@ export default function App() {
                                           </Badge>
                                         )}
                                       </div>
-                                      <CardTitle className="text-sm font-bold text-white line-clamp-1 mt-1">
-                                        {business.name}
+                                      <CardTitle className="text-sm font-bold text-white mt-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveProspectId(placeId)}
+                                          aria-label={`Activate ${business.name}`}
+                                          aria-pressed={isActive}
+                                          className={`text-left font-bold text-sm focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none rounded w-full block truncate transition-colors ${
+                                            isActive ? 'text-indigo-400' : 'text-white hover:text-indigo-400'
+                                          }`}
+                                        >
+                                          {business.name}
+                                        </button>
                                       </CardTitle>
                                     </div>
                                   </div>
@@ -2307,48 +2535,7 @@ export default function App() {
                                   </div>
                                 </div>
 
-                                <div className="border-t border-slate-800/60 pt-2 space-y-2" onClick={(e) => e.stopPropagation()}>
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10px] font-bold text-slate-500">Call Tracking</span>
-                                    {cardError && <span className="text-[9px] text-rose-300">Call Tracking Failed</span>}
-                                  </div>
-                                  <div className="grid grid-cols-2 gap-2">
-                                    <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500">
-                                      <span>Priority</span>
-                                      <select
-                                        value={business.call_tracking?.priority || ''}
-                                        onChange={(e) => handleUpdateCallTracking(placeId, { priority: (e.target.value || null) as 'low' | 'medium' | 'high' | null })}
-                                        className="w-full text-xs bg-slate-950 border border-slate-800 rounded px-2 py-1 text-slate-300 focus:outline-none"
-                                      >
-                                        <option value="">No priority</option>
-                                        <option value="high">High</option>
-                                        <option value="medium">Medium</option>
-                                        <option value="low">Low</option>
-                                      </select>
-                                    </label>
-                                    <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500">
-                                      <span>Assigned To</span>
-                                      <input
-                                        key={`card-assignee-${placeId}`}
-                                        aria-label={`Assigned to ${business.name}`}
-                                        defaultValue={business.call_tracking?.assignedTo || ''}
-                                        onBlur={(e) => handleUpdateCallTracking(placeId, { assignedTo: e.target.value.trim() || null })}
-                                        className="w-full text-xs bg-slate-950 border border-slate-800 rounded px-2 py-1 text-slate-300 focus:outline-none"
-                                        placeholder="Owner"
-                                      />
-                                    </label>
-                                  </div>
-                                  <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
-                                    <span>Call Notes</span>
-                                    <textarea
-                                      key={`card-notes-${placeId}`}
-                                      defaultValue={business.call_tracking?.notes || ''}
-                                      onBlur={(e) => handleUpdateCallTracking(placeId, { notes: e.target.value.trim() || null })}
-                                      className="w-full text-xs bg-slate-950 border border-slate-800 rounded px-2 py-1 text-slate-300 h-12 focus:outline-none resize-none"
-                                      placeholder="Add notes..."
-                                    />
-                                  </label>
-                                </div>
+
 
                                 {/* Tech attributes collapsible */}
                                 <div className="border-t border-slate-800/60 pt-2" onClick={(e) => e.stopPropagation()}>
@@ -2409,6 +2596,14 @@ export default function App() {
                                     </Badge>
                                     <div className="flex gap-1.5 ml-auto">
                                       <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => setActiveProspectId(placeId)}
+                                        className={`h-7 text-[10px] border-slate-800 bg-transparent hover:bg-slate-900 ${isActive ? 'text-indigo-400 font-bold ring-1 ring-indigo-500' : 'text-slate-300'}`}
+                                      >
+                                        View Details
+                                      </Button>
+                                      <Button
                                         asChild
                                         size="sm"
                                         className="h-7 text-[10px] bg-slate-950 border-slate-800 text-white hover:bg-slate-900"
@@ -2440,14 +2635,24 @@ export default function App() {
                                 ) : (
                                   <div className="w-full flex items-center justify-between">
                                     <span className="text-[9px] text-slate-500 italic" aria-label={`Generation readiness for ${business.name}: ${readiness}`}>{readiness}</span>
-                                    <Button
-                                      onClick={() => handleGenerateSite(business)}
-                                      disabled={isGenerating || !searchId || business.call_tracking?.status === 'do_not_call'}
-                                      title={business.call_tracking?.status === 'do_not_call' ? 'Disabled: Do Not Call (DNC) status' : undefined}
-                                      className="h-7 text-[10px] bg-indigo-600 text-white hover:bg-indigo-700 ml-auto flex items-center gap-1 shrink-0"
-                                    >
-                                      <Sparkles className="h-3 w-3" /> Draft Website
-                                    </Button>
+                                    <div className="flex gap-1.5 ml-auto">
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => setActiveProspectId(placeId)}
+                                        className={`h-7 text-[10px] border-slate-800 bg-transparent hover:bg-slate-900 ${isActive ? 'text-indigo-400 font-bold ring-1 ring-indigo-500' : 'text-slate-300'}`}
+                                      >
+                                        View Details
+                                      </Button>
+                                      <Button
+                                        onClick={() => handleGenerateSite(business)}
+                                        disabled={isGenerating || !searchId || business.call_tracking?.status === 'do_not_call'}
+                                        title={business.call_tracking?.status === 'do_not_call' ? 'Disabled: Do Not Call (DNC) status' : undefined}
+                                        className="h-7 text-[10px] bg-indigo-600 text-white hover:bg-indigo-700 flex items-center gap-1 shrink-0"
+                                      >
+                                        <Sparkles className="h-3 w-3" /> Draft Website
+                                      </Button>
+                                    </div>
                                   </div>
                                 )}
                               </CardFooter>
@@ -2463,6 +2668,7 @@ export default function App() {
                               <TableHead className="w-12 py-3 px-4">
                                 <input
                                   type="checkbox"
+                                  aria-label="Select all prospects"
                                   checked={visibleBusinesses.length > 0 && visibleBusinesses.every(b => selectedPlaceIds.has(b.place_id))}
                                   onChange={(e) => {
                                     if (e.target.checked) {
@@ -2503,22 +2709,32 @@ export default function App() {
                               return (
                                 <TableRow
                                   key={placeId}
-                                  onClick={() => setActiveProspectId(placeId)}
-                                  className={`hover:bg-slate-900/60 border-slate-800 cursor-pointer ${
+                                  className={`hover:bg-slate-900/60 border-slate-800 ${
                                     selectedPlaceIds.has(placeId) ? 'bg-slate-900/40' : ''
                                   } ${isActive ? 'bg-indigo-950/20 border-indigo-900 hover:bg-indigo-950/30' : ''}`}
                                 >
                                   <TableCell className="py-3 px-4 align-middle" onClick={(e) => e.stopPropagation()}>
                                     <input
                                       type="checkbox"
+                                      aria-label={`Select ${business.name}`}
                                       checked={selectedPlaceIds.has(placeId)}
                                       onChange={() => handleCheckboxToggle(placeId)}
                                       className="rounded border-slate-700 bg-slate-950 text-indigo-400 focus:ring-indigo-600 h-4 w-4 cursor-pointer"
                                     />
                                   </TableCell>
                                   <TableCell className="align-middle py-3">
-                                    <span className="font-bold text-white block">{business.name}</span>
-                                    <span className="text-[10px] text-slate-500 capitalize">{business.primary_type || business.category}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveProspectId(placeId)}
+                                      aria-label={`Activate ${business.name}`}
+                                      aria-pressed={isActive}
+                                      className={`font-bold text-left focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none rounded block transition-colors ${
+                                        isActive ? 'text-indigo-400' : 'text-white hover:text-indigo-400'
+                                      }`}
+                                    >
+                                      {business.name}
+                                    </button>
+                                    <span className="text-[10px] text-slate-500 capitalize block mt-0.5">{business.primary_type || business.category}</span>
                                   </TableCell>
                                   <TableCell className="align-middle py-3">
                                     <Badge variant="outline" className="capitalize text-[9px] bg-slate-950 border-slate-800 text-slate-400">
@@ -2540,6 +2756,7 @@ export default function App() {
                                   </TableCell>
                                   <TableCell className="align-middle py-3" onClick={(e) => e.stopPropagation()}>
                                     <select
+                                      aria-label={`Call status for ${business.name}`}
                                       value={business.call_tracking?.status || 'not_called'}
                                       onChange={(e) => handleUpdateCallTracking(placeId, { status: e.target.value as NonNullable<ProspectPlace['call_tracking']>['status'] })}
                                       className="text-xs bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-300"
@@ -2609,8 +2826,9 @@ export default function App() {
                   <div className="flex flex-col items-center gap-4 mt-6">
                     {/* Visible Count Selector */}
                     <div className="flex items-center gap-2 text-xs text-slate-400">
-                      <span>Show:</span>
+                      <label htmlFor="visible-count-select">Show:</label>
                       <select
+                        id="visible-count-select"
                         value={visibleCount}
                         onChange={(e) => setVisibleCount(Number(e.target.value))}
                         className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
@@ -2812,9 +3030,10 @@ export default function App() {
                               )}
                             </div>
                             <div className="grid grid-cols-2 gap-2">
-                              <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
+                              <label htmlFor={`preview-call-status-${activeProspect.place_id}`} className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
                                 <span>Status</span>
                                 <select
+                                  id={`preview-call-status-${activeProspect.place_id}`}
                                   value={activeProspect.call_tracking?.status || 'not_called'}
                                   onChange={(e) => handleUpdateCallTracking(activeProspect.place_id, { status: e.target.value as NonNullable<ProspectPlace['call_tracking']>['status'] })}
                                   className="w-full text-xs bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-300 focus:outline-none"
@@ -2828,9 +3047,10 @@ export default function App() {
                                   <option value="do_not_call">Do Not Call</option>
                                 </select>
                               </label>
-                              <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
+                              <label htmlFor={`preview-call-priority-${activeProspect.place_id}`} className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
                                 <span>Priority</span>
                                 <select
+                                  id={`preview-call-priority-${activeProspect.place_id}`}
                                   value={activeProspect.call_tracking?.priority || ''}
                                   onChange={(e) => handleUpdateCallTracking(activeProspect.place_id, { priority: (e.target.value || null) as NonNullable<ProspectPlace['call_tracking']>['priority'] })}
                                   className="w-full text-xs bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-300 focus:outline-none"
@@ -2843,9 +3063,10 @@ export default function App() {
                               </label>
                             </div>
                             <div className="grid grid-cols-1 gap-2">
-                              <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
+                              <label htmlFor={`preview-call-assignee-${activeProspect.place_id}`} className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
                                 <span>Assigned To</span>
                                 <input
+                                  id={`preview-call-assignee-${activeProspect.place_id}`}
                                   key={`right-assignee-${activeProspect.place_id}`}
                                   defaultValue={activeProspect.call_tracking?.assignedTo || ''}
                                   onBlur={(e) => handleUpdateCallTracking(activeProspect.place_id, { assignedTo: e.target.value.trim() || null })}
@@ -2853,9 +3074,10 @@ export default function App() {
                                   placeholder="Owner"
                                 />
                               </label>
-                              <label className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
+                              <label htmlFor={`preview-call-notes-${activeProspect.place_id}`} className="space-y-1 text-[9px] uppercase tracking-wide text-slate-500 block">
                                 <span>Call Notes</span>
                                 <textarea
+                                  id={`preview-call-notes-${activeProspect.place_id}`}
                                   key={`right-notes-${activeProspect.place_id}`}
                                   defaultValue={activeProspect.call_tracking?.notes || ''}
                                   onBlur={(e) => handleUpdateCallTracking(activeProspect.place_id, { notes: e.target.value.trim() || null })}
@@ -3098,7 +3320,7 @@ export default function App() {
 
                                       {/* Site Hero Preview */}
                                       <div className="space-y-1 pt-1">
-                                        {brandData.hero && typeof brandData.hero === 'object' && (brandData.hero as Record<string, unknown>).eyebrow && (
+                                        {Boolean(brandData.hero) && typeof brandData.hero === 'object' && Boolean((brandData.hero as Record<string, unknown>).eyebrow) && (
                                           <span className="text-[7px] text-indigo-400 font-bold uppercase tracking-widest block">
                                             {String((brandData.hero as Record<string, unknown>).eyebrow)}
                                           </span>
@@ -3116,7 +3338,7 @@ export default function App() {
                                       </div>
 
                                       {/* Color Palette Display */}
-                                      {brandData.palette && typeof brandData.palette === 'object' && (
+                                      {Boolean(brandData.palette) && typeof brandData.palette === 'object' && (
                                         <div className="border-t border-slate-100 pt-2 space-y-1">
                                           <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block">Palette Colors</span>
                                           <div className="flex gap-2">
@@ -3137,7 +3359,7 @@ export default function App() {
                                             ? String((brandData.hero as Record<string, unknown>).primaryCta)
                                             : 'Book Now'}
                                         </Button>
-                                        {brandData.voice && (
+                                        {Boolean(brandData.voice) && (
                                           <span className="text-[7px] text-slate-400 italic">Tone: {String(brandData.voice)}</span>
                                         )}
                                       </div>
@@ -3170,6 +3392,8 @@ export default function App() {
                   </Card>
                 </div>
               </div>
+                </>
+              )}
             </>
           )}
 
@@ -3412,11 +3636,17 @@ export default function App() {
         const data = rawData?.brand || rawData
 
         return (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-title"
+            className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          >
             <Card className="bg-slate-900 border border-slate-800 shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden text-slate-300">
               <CardHeader className="border-b border-slate-800 flex flex-row items-center justify-between pb-4">
                 <div>
-                  <CardTitle className="text-sm font-bold flex items-center gap-2 text-white">
+                  <CardTitle id="modal-title" className="text-sm font-bold flex items-center gap-2 text-white">
                     <FileText className="h-4 w-4 text-indigo-400" />
                     <span>Brand Plan &amp; Site Copy Details</span>
                   </CardTitle>
@@ -3429,6 +3659,7 @@ export default function App() {
                   size="icon"
                   className="h-8 w-8 text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer"
                   onClick={() => setViewingSiteDataId(null)}
+                  aria-label="Close brand plan details dialog"
                 >
                   <X className="h-4 w-4" />
                 </Button>
