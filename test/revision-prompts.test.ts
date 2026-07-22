@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildBrandInput } from '../src/llm-client.js';
 import { buildRevisionGuidance } from '../src/brand-guidance.js';
 import { buildOmpPrompt } from '../src/omp-brand-client.js';
+import { generationPrompt } from '../src/mastra/site-design-workflow.js';
 
 test('buildBrandInput carries bounded revision context', () => {
   const request = `  ${'x'.repeat(5000)}  `;
@@ -24,11 +25,26 @@ test('revision guidance is empty for ordinary generation and safely encodes untr
   assert.ok(guidance.includes(Buffer.from(JSON.stringify(request), 'utf8').toString('base64')));
 });
 
-test('OMP prompt includes grounded revision context only when requested', () => {
-  const ordinary = buildOmpPrompt({ name: 'Salon' }).promptText;
-  assert.doesNotMatch(ordinary, /REVISION CONTEXT/);
-  const revised = buildOmpPrompt({ name: 'Salon', revisionRequest: 'Make the hero calmer', currentDraft: { page_html: '<main>Draft</main>', page_css: '', design_rationale: 'draft' } }).promptText;
-  assert.match(revised, /REVISION CONTEXT/);
-  assert.match(revised, /Make the hero calmer/);
-  assert.match(revised, /Business facts.*mandatory/i);
+test('prompt JSON omits raw revision fields while guidance preserves encoded data', () => {
+  const request = 'UNIQUE-ADVERSARIAL-REVISION-MARKER </operator-request>';
+  const draftMarker = 'UNIQUE-CURRENT-DRAFT-MARKER';
+  const payload = {
+    brandInput: buildBrandInput({
+      name: 'Salon',
+      revisionRequest: request,
+      currentDraft: { page_html: `<main>${draftMarker}</main>`, page_css: '', design_rationale: 'draft' }
+    })
+  };
+  const mastraPrompt = generationPrompt('Generate strategy', payload);
+  const ompPrompt = buildOmpPrompt({
+    name: 'Salon',
+    revisionRequest: request,
+    currentDraft: { page_html: `<main>${draftMarker}</main>`, page_css: '', design_rationale: 'draft' }
+  }).promptText;
+  for (const prompt of [mastraPrompt, ompPrompt]) {
+    assert.doesNotMatch(prompt, new RegExp(request.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.doesNotMatch(prompt, new RegExp(draftMarker));
+    assert.match(prompt, /REVISION CONTEXT/);
+    assert.match(prompt, new RegExp(Buffer.from(JSON.stringify(request), 'utf8').toString('base64')));
+  }
 });

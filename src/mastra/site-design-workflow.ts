@@ -21,7 +21,7 @@ import {
   createSectionPlannerAgent,
   createSectionWriterAgent
 } from './site-design-agents.js';
-import { OMP_WEBPAGE_CONTRACT, buildRevisionGuidance } from '../brand-guidance.js';
+import { OMP_WEBPAGE_CONTRACT, buildRevisionGuidance, sanitizePromptPayload } from '../brand-guidance.js';
 
 export interface BusinessSiteWorkflowInput {
   business: BrandInputBusiness;
@@ -502,12 +502,12 @@ async function executeTool<TOutput, TInput = unknown>(tool: unknown, input: TInp
   return (await t.execute(input)) as TOutput;
 }
 
-function generationPrompt(title: string, payload: unknown): string {
+export function generationPrompt(title: string, payload: unknown): string {
   let revision = '';
-  if (payload && typeof payload === 'object' && 'brandInput' in payload) {
-    revision = buildRevisionGuidance(payload.brandInput);
+  if (payload && typeof payload === 'object') {
+    revision = buildRevisionGuidance('brandInput' in payload ? payload.brandInput : payload);
   }
-  return `${title}\n\n${revision}\n\nReturn only structured output for the requested schema.\n\nInput JSON:\n${JSON.stringify(payload, null, 2)}`;
+  return `${title}\n\n${revision}\n\nReturn only structured output for the requested schema.\n\nInput JSON:\n${JSON.stringify(sanitizePromptPayload(payload), null, 2)}`;
 }
 
 function collectAuditFailures(results: Array<{ pass: boolean; failures: string[] }>): string[] {

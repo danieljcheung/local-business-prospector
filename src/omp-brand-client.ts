@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { BrandPlanClient, GenerateBrandPlanArgs } from './brand-client.js';
 import type { BrandInput, BrandInputBusiness, BrandPlan } from './llm-client.js';
 import { buildBrandInput } from './llm-client.js';
-import { OMP_WEBPAGE_CONTRACT, buildRevisionGuidance } from './brand-guidance.js';
+import { OMP_WEBPAGE_CONTRACT, buildRevisionGuidance, sanitizePromptPayload } from './brand-guidance.js';
 
 export const DEFAULT_OMP_MODEL = 'google-antigravity/gemini-3.5-flash:high';
 export const DEFAULT_OMP_FALLBACK_MODEL = 'gpt-5.4-mini';
@@ -131,7 +131,7 @@ export interface OmpPromptPayload {
 
 export function buildOmpPrompt(business: BrandInputBusiness): OmpPromptPayload {
   const brandInput = buildBrandInput(business);
-  const businessPayload = JSON.stringify(brandInput, null, 2);
+  const businessPayload = JSON.stringify(sanitizePromptPayload(brandInput), null, 2);
   const promptText = `
 You are a premium local business web design agent running as the trusted OMP webpage generator.
 You may use OMP generation-time tools, task subagents, and the installed design-taste-frontend Taste Skill to plan and improve the page. Use them only during generation. Do not describe tool usage in the final answer, and do not emit OMP helper calls or tool/subagent references into page_html, page_css, or page_js.

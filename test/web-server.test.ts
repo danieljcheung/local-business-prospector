@@ -4243,6 +4243,45 @@ test('publish route enforces place match, preserves provider redaction, and is i
     assert.equal(persisted.sites[0].published_deployments.length, 1);
   } finally { await close(server); await fs.rm(outputDir, { recursive: true, force: true }); }
 });
+test('publish route is idempotent for legacy manifests without site.generated_at', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-publish-legacy-'));
+  const slug = 'legacy-site';
+  const source = '2026-01-01T00:00:00.000Z';
+  const calls: string[] = [];
+  await fs.mkdir(path.join(outputDir, slug), { recursive: true });
+  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify({
+    generated_at: source,
+    sites: [{ slug, place_id: 'legacy-place' }]
+  }));
+  const server = createWebServer({
+    outputDir,
+    env: { SITES_OUT: outputDir, CLOUDFLARE_API_TOKEN: 'secret' },
+    sitePublisher: async (_dir, _slug, generatedAt) => {
+      calls.push(generatedAt);
+      return { id: 'legacy-deployment', project: 'p', published_at: 'now', source_generated_at: generatedAt };
+    }
+  });
+  const baseUrl = await listen(server);
+  try {
+    const publish = () => fetch(`${baseUrl}/api/sites/${slug}/publish`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ placeId: 'legacy-place' })
+    });
+    const first = await publish();
+    const firstDeployment = await first.json();
+    const second = await publish();
+    const secondDeployment = await second.json();
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(secondDeployment, firstDeployment);
+    assert.equal(calls[0], source);
+  } finally {
+    await close(server);
+    await fs.rm(outputDir, { recursive: true, force: true });
+  }
+});
 
 test('publish route single-flights concurrent requests and cleans up after failure', async () => {
   const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-publish-flight-'));

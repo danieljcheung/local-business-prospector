@@ -1987,10 +1987,10 @@ export function createWebServer({
       const site = manifest.sites.find(item => item.slug === slug);
       if (!site || site.place_id !== placeId) { sendError(res, 404, 'Site not found'); return; }
       const current = site as ManifestSiteEntry & { publish_status?: string; latest_published_deployment?: PublishedDeployment; published_deployments?: PublishedDeployment[] };
-      if (current.latest_published_deployment?.source_generated_at === site.generated_at) {
+      const sourceGeneratedAt = site.generated_at || manifest.generated_at || new Date(0).toISOString();
+      if (current.latest_published_deployment?.source_generated_at === sourceGeneratedAt) {
         sendJson(res, 200, current.latest_published_deployment); return;
       }
-      const sourceGeneratedAt = site.generated_at || manifest.generated_at || new Date(0).toISOString();
       const flightKey = `${slug}\u0000${placeId}\u0000${sourceGeneratedAt}`;
       let flight = publishFlights.get(flightKey);
       if (!flight) {
