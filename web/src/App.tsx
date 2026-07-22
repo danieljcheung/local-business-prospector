@@ -104,6 +104,14 @@ export interface GeneratedSiteKeepVersion {
   };
 }
 
+export interface PublishedDeployment {
+  id: string;
+  url?: string;
+  project: string;
+  published_at: string;
+  source_generated_at: string;
+}
+
 export interface GeneratedSite {
   slug: string;
   site_dir: string;
@@ -111,6 +119,9 @@ export interface GeneratedSite {
   keep_status?: 'not_kept' | 'kept';
   latest_kept_version?: GeneratedSiteKeepVersion;
   kept_versions?: GeneratedSiteKeepVersion[];
+  publish_status?: string;
+  latest_published_deployment?: PublishedDeployment;
+  published_deployments?: PublishedDeployment[];
 }
 
 export interface SavedSearch {
@@ -173,6 +184,56 @@ const isLocalMode = typeof window !== 'undefined' && (
   window.location.hostname === '[::1]' ||
   new URLSearchParams(window.location.search).get('local') === 'true'
 )
+
+function safePublishedUrl(value: unknown): string | null {
+  let candidate: unknown = value
+  if (value && typeof value === 'object' && 'url' in value) {
+    candidate = value.url
+  }
+  if (typeof candidate !== 'string') return null
+
+  try {
+    const url = new URL(candidate)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    return url.toString()
+  } catch {
+    return null
+  }
+}
+
+function mergeGeneratedSite(value: unknown, fallback: GeneratedSite): GeneratedSite | null {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('slug' in value) ||
+    !('site_dir' in value) ||
+    !('place_id' in value) ||
+    typeof value.slug !== 'string' ||
+    typeof value.site_dir !== 'string' ||
+    typeof value.place_id !== 'string'
+  ) {
+    return null
+  }
+
+  return {
+    ...fallback,
+    slug: value.slug,
+    site_dir: value.site_dir,
+    place_id: value.place_id,
+    keep_status: value.keep_status === 'kept' || value.keep_status === 'not_kept'
+      ? value.keep_status
+      : fallback.keep_status,
+    publish_status: typeof value.publish_status === 'string'
+      ? value.publish_status
+      : undefined,
+    latest_published_deployment: value.latest_published_deployment && typeof value.latest_published_deployment === 'object'
+      ? value.latest_published_deployment as GeneratedSite['latest_published_deployment']
+      : undefined,
+    published_deployments: Array.isArray(value.published_deployments)
+      ? value.published_deployments as GeneratedSite['published_deployments']
+      : undefined
+  }
+}
 
 
 const VISIBLE_COUNT_OPTIONS = [20, 50, 100, 200]
@@ -283,6 +344,12 @@ export default function App() {
   const [globalStatus, setGlobalStatus] = useState<{ text: string; type: 'info' | 'success' | 'error' } | null>(null)
   const [generatingState, setGeneratingState] = useState<Record<string, { step: number; message?: string }>>({}) // place_id -> { step: number; message?: string }
   const [cardErrors, setCardErrors] = useState<Record<string, string | null>>({}) // place_id -> error string
+  const [improvementPrompts, setImprovementPrompts] = useState<Record<string, string>>({})
+  const [improvingState, setImprovingState] = useState<Record<string, boolean>>({})
+  const [improvementErrors, setImprovementErrors] = useState<Record<string, string | null>>({})
+  const [publishingState, setPublishingState] = useState<Record<string, boolean>>({})
+  const [publishErrors, setPublishErrors] = useState<Record<string, string | null>>({})
+  const [publishedUrls, setPublishedUrls] = useState<Record<string, string>>({})
   const [keepingState, setKeepingState] = useState<Record<string, { message?: string }>>({}) // place_id -> { message?: string }
   const [keepErrors, setKeepErrors] = useState<Record<string, string | null>>({}) // place_id -> error string
 
@@ -474,7 +541,10 @@ export default function App() {
                 site_dir: String(s.site_dir),
                 keep_status: s.keep_status as GeneratedSite['keep_status'],
                 latest_kept_version: s.latest_kept_version as GeneratedSite['latest_kept_version'],
-                kept_versions: s.kept_versions as GeneratedSite['kept_versions']
+                kept_versions: s.kept_versions as GeneratedSite['kept_versions'],
+                publish_status: typeof s.publish_status === 'string' ? s.publish_status : undefined,
+                latest_published_deployment: s.latest_published_deployment as GeneratedSite['latest_published_deployment'],
+                published_deployments: s.published_deployments as GeneratedSite['published_deployments']
               }
             }
           })
@@ -1013,6 +1083,150 @@ export default function App() {
         return next
       })
       return false
+    }
+  }
+
+  const handleImproveSite = async (business: ProspectPlace, site: GeneratedSite): Promise<boolean> => {
+    const placeId = business.place_id
+    const improvementPrompt = (improvementPrompts[placeId] || '').trim()
+    if (!searchId || !site || !improvementPrompt) return false
+
+    setImprovementErrors(prev => ({ ...prev, [placeId]: null }))
+    setImprovingState(prev => ({ ...prev, [placeId]: true }))
+    let improved = false
+
+    try {
+      const response = await fetch('/api/sites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          searchId,
+          placeId,
+          force: true,
+          improvementPrompt
+        })
+      })
+      const payload: unknown = await response.json().catch(() => null)
+      const responseError = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
+        ? payload.error
+        : null
+      const jobId = payload && typeof payload === 'object' && 'jobId' in payload && typeof payload.jobId === 'string'
+        ? payload.jobId
+        : null
+      const returnedSite = payload && typeof payload === 'object' && 'site' in payload
+        ? mergeGeneratedSite(payload.site, site)
+        : null
+
+      if (!response.ok) {
+        throw new Error(responseError || `HTTP error ${response.status}`)
+      }
+
+      let updatedSite: GeneratedSite | null = null
+      if (response.status === 200 && returnedSite) {
+        updatedSite = returnedSite
+      } else if (response.status === 202 && jobId) {
+        const result = await pollSiteJob(jobId, placeId)
+        updatedSite = mergeGeneratedSite(result.site, site)
+      } else {
+        throw new Error(
+          response.status === 202
+            ? 'Async improvement job queued but no jobId returned'
+            : `Unexpected response status: ${response.status}`
+        )
+      }
+      if (!updatedSite) {
+        throw new Error('Improvement completed without a valid site result')
+      }
+
+      setGeneratedSites(prev => ({ ...prev, [placeId]: updatedSite }))
+      setSiteDataCache(prev => {
+        const next = { ...prev }
+        delete next[placeId]
+        return next
+      })
+      improved = true
+
+      if (improved) {
+        setImprovementPrompts(prev => ({ ...prev, [placeId]: '' }))
+        return true
+      }
+      return false
+    } catch (err) {
+      const error = err as Error
+      setImprovementErrors(prev => ({ ...prev, [placeId]: error.message }))
+      return false
+    } finally {
+      setImprovingState(prev => ({ ...prev, [placeId]: false }))
+      setGeneratingState(prev => {
+        const next = { ...prev }
+        delete next[placeId]
+        return next
+      })
+    }
+  }
+
+  const handlePublishSite = async (business: ProspectPlace, site: GeneratedSite): Promise<boolean> => {
+    const placeId = business.place_id
+    setPublishErrors(prev => ({ ...prev, [placeId]: null }))
+    setPublishingState(prev => ({ ...prev, [placeId]: true }))
+
+    try {
+      const response = await fetch(`/api/sites/${site.slug}/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ placeId: business.place_id })
+      })
+      const payload: unknown = await response.json().catch(() => null)
+      const responseError = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
+        ? payload.error
+        : null
+
+      if (!response.ok) {
+        throw new Error(responseError || `HTTP error ${response.status}`)
+      }
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !('id' in payload) ||
+        !('project' in payload) ||
+        !('published_at' in payload) ||
+        !('source_generated_at' in payload) ||
+        typeof payload.id !== 'string' ||
+        typeof payload.project !== 'string' ||
+        typeof payload.published_at !== 'string' ||
+        typeof payload.source_generated_at !== 'string'
+      ) {
+        throw new Error('Publish succeeded but returned an invalid deployment')
+      }
+
+      const deployment: PublishedDeployment = {
+        id: payload.id,
+        project: payload.project,
+        published_at: payload.published_at,
+        source_generated_at: payload.source_generated_at,
+        ...('url' in payload && typeof payload.url === 'string' ? { url: payload.url } : {})
+      }
+      const publishedUrl = safePublishedUrl(deployment)
+      if (!publishedUrl) {
+        throw new Error('Publish succeeded but returned no safe public URL')
+      }
+
+      const updatedSite: GeneratedSite = {
+        ...site,
+        publish_status: 'published',
+        latest_published_deployment: deployment,
+        published_deployments: [...(site.published_deployments || []), deployment]
+      }
+      setGeneratedSites(prev => ({ ...prev, [placeId]: updatedSite }))
+      setPublishedUrls(prev => ({ ...prev, [placeId]: publishedUrl }))
+      setGlobalStatus({ text: 'Public demo published.', type: 'success' })
+      return true
+    } catch (err) {
+      const error = err as Error
+      setPublishErrors(prev => ({ ...prev, [placeId]: error.message }))
+      return false
+    } finally {
+      setPublishingState(prev => ({ ...prev, [placeId]: false }))
     }
   }
 
@@ -2997,6 +3211,17 @@ export default function App() {
                       const rawData = siteDataCache[activeProspect.place_id]
                       const brandData = (rawData && typeof rawData === 'object' && 'brand' in rawData ? rawData.brand : rawData) as Record<string, unknown> | null | undefined
                       const isGenerating = Boolean(generatingState[activeProspect.place_id])
+                      const isImproving = Boolean(improvingState[activeProspect.place_id])
+                      const improvementPrompt = improvementPrompts[activeProspect.place_id] || ''
+                      const improvementError = improvementErrors[activeProspect.place_id]
+                      const isPublishing = Boolean(publishingState[activeProspect.place_id])
+                      const publishError = publishErrors[activeProspect.place_id]
+                      const publishedUrl = site?.publish_status === 'published'
+                        ? (
+                            publishedUrls[activeProspect.place_id]
+                            || safePublishedUrl(site.latest_published_deployment)
+                          )
+                        : null
                       const isQueued = activeProspect.call_tracking?.status === 'queued'
                       const isKeeping = Boolean(keepingState[activeProspect.place_id])
                       const keepLabel = isKeeping
@@ -3006,7 +3231,7 @@ export default function App() {
                           : (site?.kept_versions?.length || 0) > 0
                             ? 'Keep New Draft'
                             : 'Keep Site'
-                      const isKeepDisabled = isKeeping || site?.keep_status === 'kept'
+                      const isKeepDisabled = isKeeping || isGenerating || isImproving || isPublishing || site?.keep_status === 'kept'
                       const keepError = keepErrors[activeProspect.place_id]
                       return (
                         <div className="space-y-4">
@@ -3106,7 +3331,7 @@ export default function App() {
                             {/* Site Generation triggering button */}
                             <Button
                               onClick={() => handleGenerateSite(activeProspect)}
-                              disabled={isGenerating || !searchId || activeProspect.call_tracking?.status === 'do_not_call'}
+                              disabled={isGenerating || isImproving || isPublishing || isKeeping || !searchId || activeProspect.call_tracking?.status === 'do_not_call'}
                               title={activeProspect.call_tracking?.status === 'do_not_call' ? 'Disabled: Do Not Call (DNC) status' : undefined}
                               className="h-8 text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700 flex items-center justify-center gap-1.5"
                             >
@@ -3163,6 +3388,86 @@ export default function App() {
                             </div>
                           )}
 
+                          {/* Operator-directed revision panel */}
+                          {site && (
+                            <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-3" onClick={(e) => e.stopPropagation()}>
+                              <div className="space-y-1.5">
+                                <Label
+                                  htmlFor={`improvement-request-${activeProspect.place_id}`}
+                                  className="text-[10px] font-bold text-slate-300"
+                                >
+                                  Specific improvement request
+                                </Label>
+                                <textarea
+                                  id={`improvement-request-${activeProspect.place_id}`}
+                                  value={improvementPrompt}
+                                  onChange={(event) => setImprovementPrompts(prev => ({
+                                    ...prev,
+                                    [activeProspect.place_id]: event.target.value
+                                  }))}
+                                  maxLength={4000}
+                                  disabled={isGenerating || isImproving || isPublishing || isKeeping}
+                                  aria-describedby={`improvement-help-${activeProspect.place_id}`}
+                                  className="w-full min-h-20 resize-y rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-50"
+                                  placeholder="Example: Make the services section more prominent and use a calmer tone."
+                                />
+                                <div id={`improvement-help-${activeProspect.place_id}`} className="flex justify-between gap-3 text-[9px] text-slate-500">
+                                  <span>Describe one or more changes. Unrelated strengths will be preserved.</span>
+                                  <span className="shrink-0">{improvementPrompt.length}/4000</span>
+                                </div>
+                              </div>
+                              <Button
+                                onClick={() => handleImproveSite(activeProspect, site)}
+                                disabled={isGenerating || isImproving || isPublishing || isKeeping || !searchId || !improvementPrompt.trim() || activeProspect.call_tracking?.status === 'do_not_call'}
+                                className="w-full h-8 text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700"
+                              >
+                                {isImproving ? 'Improving...' : 'Improve Site'}
+                              </Button>
+                              {improvementError && (
+                                <div role="alert" className="text-[10px] text-rose-400 bg-rose-950/20 border border-rose-900/30 rounded p-2 break-words">
+                                  {improvementError}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Public demo publishing panel */}
+                          {site && (
+                            <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-3" onClick={(e) => e.stopPropagation()}>
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Public Demo Publishing</span>
+                                <p className="text-[9px] leading-relaxed text-slate-500">
+                                  Publish this draft as a shareable Cloudflare Pages demo. This does not keep the draft in R2.
+                                </p>
+                              </div>
+                              <Button
+                                onClick={() => handlePublishSite(activeProspect, site)}
+                                disabled={isGenerating || isImproving || isPublishing || isKeeping}
+                                className="w-full h-8 text-[11px] font-bold border border-indigo-800 bg-slate-900 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200"
+                              >
+                                {isPublishing ? 'Publishing...' : 'Publish Demo'}
+                              </Button>
+                              {publishError && (
+                                <div role="alert" className="text-[10px] text-rose-400 bg-rose-950/20 border border-rose-900/30 rounded p-2 break-words">
+                                  {publishError}
+                                </div>
+                              )}
+                              {publishedUrl && (
+                                <div className="text-[10px] space-y-1 text-slate-400 border-t border-slate-800/60 pt-2.5">
+                                  <span className="text-slate-500 block">Published demo URL</span>
+                                  <a
+                                    href={publishedUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-indigo-400 hover:text-indigo-300 break-all underline"
+                                  >
+                                    {publishedUrl}
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           {/* Keep Site Panel */}
                           {site && (
                             <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-3" onClick={(e) => e.stopPropagation()}>
@@ -3174,6 +3479,9 @@ export default function App() {
                                   </Badge>
                                 )}
                               </div>
+                              <p className="text-[9px] leading-relaxed text-slate-500">
+                                Keep stores this draft privately in R2. It does not publish a shareable demo.
+                              </p>
 
                               <Button
                                 onClick={() => handleKeepSite(activeProspect, site)}

@@ -16,7 +16,8 @@ import {
 } from './search-model.js';
 import { PlacesClient } from './client.js';
 import { runProspecting, type ProspectPlace } from './prospector.js';
-import { generateBusinessSites, readSiteManifest, normalizeMaps, type ManifestSiteEntry } from './site-generator.js';
+import { generateBusinessSites, readSiteManifest, normalizeMaps, type ManifestSiteEntry, type PublishedDeployment } from './site-generator.js';
+import { publishCloudflarePages, getCloudflarePagesStatus, type SitePublisherOptions } from './site-publisher.js';
 import { DEFAULT_BRAND_MODEL, type BrandPlanClient, type SiteGenerationProgressCallback } from './brand-client.js';
 import { FixtureBrandClient } from './fixture-brand-client.js';
 import { MastraBrandClient } from './mastra-brand-client.js';
@@ -406,7 +407,6 @@ export function createLlmClient(env: NodeJS.ProcessEnv): BrandPlanClient {
     model: env.OPENAI_MODEL || DEFAULT_BRAND_MODEL
   });
 }
-
 export interface WebServerOptions {
   env?: NodeJS.ProcessEnv;
   placesClient?: PlacesClient | null;
@@ -414,25 +414,27 @@ export interface WebServerOptions {
   outputDir?: string;
   publicDir?: URL | string;
   siteKeeper?: ((input: KeepGeneratedSiteInput) => Promise<KeepSiteResult>) | null;
+  sitePublisher?: (outputDir: string, slug: string, sourceGeneratedAt: string, options?: SitePublisherOptions) => Promise<unknown>;
 }
 
 const defaultPublicDir = fileURLToPath(import.meta.url).includes(path.join('dist', 'src'))
   ? new URL('../../public/', import.meta.url)
   : new URL('../public/', import.meta.url);
-
 export function createWebServer({
   env = process.env,
   placesClient = null,
   llmClient = null,
   outputDir = env.SITES_OUT || 'out/sites',
   publicDir = defaultPublicDir,
-  siteKeeper = keepGeneratedSite
+  siteKeeper = keepGeneratedSite,
+  sitePublisher = publishCloudflarePages
 }: WebServerOptions = {}): http.Server {
   const originalOpenaiApiKey = process.env.OPENAI_API_KEY;
   const originalGoogleMapsApiKey = process.env.GOOGLE_MAPS_API_KEY;
   const originalGoogleApiKey = process.env.GOOGLE_API_KEY;
   const originalGeminiApiKey = process.env.GEMINI_API_KEY;
 
+  const publishFlights = new Map<string, Promise<PublishedDeployment>>();
   function syncEnvKeys(): void {
     if (env.CREDENTIAL_ENTRY_MODE !== 'session') {
       return;
@@ -614,7 +616,8 @@ export function createWebServer({
         ...(openaiLast4 !== undefined ? { last4: openaiLast4 } : {}),
         model: openaiModel,
         ...((isReferenceMode || isOmpMode) ? { missingIsOkay: true } : {})
-      }
+      },
+      cloudflare: getCloudflarePagesStatus(env)
     };
   }
 
@@ -1727,6 +1730,24 @@ export function createWebServer({
     } catch {
       // Ignore
     }
+    const hasImprovementPrompt = Object.prototype.hasOwnProperty.call(bodyObj, 'improvementPrompt');
+    const improvementPrompt = typeof bodyObj.improvementPrompt === 'string' ? bodyObj.improvementPrompt.trim() : '';
+    if (hasImprovementPrompt && typeof bodyObj.improvementPrompt !== 'string') {
+      sendError(res, 400, 'improvementPrompt must be a string');
+      return;
+    }
+    if (hasImprovementPrompt && (!improvementPrompt || improvementPrompt.length > 4000)) {
+      sendError(res, 400, 'improvementPrompt must be between 1 and 4000 characters');
+      return;
+    }
+    if (hasImprovementPrompt && bodyObj.force !== true) {
+      sendError(res, 400, 'improvementPrompt requires force=true');
+      return;
+    }
+    if (hasImprovementPrompt && !existingSite) {
+      sendError(res, 404, 'Cannot revise a site that has not been generated');
+      return;
+    }
 
     if (existingSite && bodyObj.force !== true) {
       sendJson(res, 409, {
@@ -1748,6 +1769,7 @@ export function createWebServer({
         styleReferenceGuide: env.SITE_STYLE_REFERENCE_GUIDE || '',
         onProgress,
         googleMapsBrowserApiKey: env.GOOGLE_MAPS_BROWSER_API_KEY,
+        revisionRequest: hasImprovementPrompt ? improvementPrompt : undefined,
         googleMapsMapId: env.GOOGLE_MAPS_MAP_ID
       });
       const site = manifest.sites.find(item => item.place_id === placeId);
@@ -1952,6 +1974,45 @@ export function createWebServer({
     sendJson(res, 200, job);
   }
 
+  async function handleApiSitePublish(slug: string, req: http.IncomingMessage, res: http.ServerResponse) {
+    if (!validateMutatingRequest(req, res, env)) return;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) { sendError(res, 400, 'Invalid site slug'); return; }
+    let body: Record<string, unknown>;
+    try { body = (await readJsonBody(req)) as Record<string, unknown>; } catch (error) { sendError(res, errorStatus(error, 400), (error as Error).message); return; }
+    const placeId = typeof body.placeId === 'string' ? body.placeId.trim() : '';
+    if (!placeId) { sendError(res, 400, 'Missing required placeId'); return; }
+    try {
+      const manifestPath = path.join(outputDir, 'manifest.json');
+      const manifest = await readSiteManifest(manifestPath, outputDir);
+      const site = manifest.sites.find(item => item.slug === slug);
+      if (!site || site.place_id !== placeId) { sendError(res, 404, 'Site not found'); return; }
+      const current = site as ManifestSiteEntry & { publish_status?: string; latest_published_deployment?: PublishedDeployment; published_deployments?: PublishedDeployment[] };
+      if (current.latest_published_deployment?.source_generated_at === site.generated_at) {
+        sendJson(res, 200, current.latest_published_deployment); return;
+      }
+      const sourceGeneratedAt = site.generated_at || manifest.generated_at || new Date(0).toISOString();
+      const flightKey = `${slug}\u0000${placeId}\u0000${sourceGeneratedAt}`;
+      let flight = publishFlights.get(flightKey);
+      if (!flight) {
+        flight = (async () => {
+          const deployment = await sitePublisher(outputDir, slug, sourceGeneratedAt, { config: { accountId: env.CLOUDFLARE_ACCOUNT_ID || env.CLOUDFLARE_R2_ACCOUNT_ID, apiToken: env.CLOUDFLARE_API_TOKEN, projectName: env.CLOUDFLARE_PAGES_PROJECT_NAME } }) as PublishedDeployment;
+          current.publish_status = 'published'; current.latest_published_deployment = deployment;
+          current.published_deployments = [...(current.published_deployments || []), deployment];
+          await fs.promises.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+          return deployment;
+        })();
+        publishFlights.set(flightKey, flight);
+        void flight.then(
+          () => { if (publishFlights.get(flightKey) === flight) publishFlights.delete(flightKey); },
+          () => { if (publishFlights.get(flightKey) === flight) publishFlights.delete(flightKey); }
+        );
+      }
+      const deployment = await flight;
+      sendJson(res, 200, deployment);
+    } catch (error) { sendError(res, errorStatus(error, 500), (error as Error).message); }
+  }
+
+
   async function handleApiSites(req: http.IncomingMessage, res: http.ServerResponse) {
     const manifestPath = path.join(outputDir, 'manifest.json');
     try {
@@ -2143,6 +2204,11 @@ export function createWebServer({
       const keepSiteMatch = pathname.match(/^\/api\/sites\/([^/]+)\/keep$/);
       if (req.method === 'POST' && keepSiteMatch) {
         await handleApiKeepSite(keepSiteMatch[1], req, res);
+        return;
+      }
+      const publishSiteMatch = pathname.match(/^\/api\/sites\/([^/]+)\/publish$/);
+      if (req.method === 'POST' && publishSiteMatch) {
+        await handleApiSitePublish(publishSiteMatch[1], req, res);
         return;
       }
       if (req.method === 'POST' && pathname === '/api/sites') {

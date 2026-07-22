@@ -77,9 +77,9 @@
             <strong><code>POST /api/search</code></strong>: Parses a JSON payload containing <code>area</code>, <code>categories</code>, and <code>limit</code>. It normalizes inputs, queries the Google Places API (or fixture files), and registers a search session, returning a unique <code>searchId</code> alongside the business results.
         </li>
         <li>
-            <strong><code>POST /api/sites</code></strong>: Parses a JSON payload containing <code>searchId</code>, <code>placeId</code>, and optionally <code>force</code>. It fetches Google Places Details and Photo URLs for the business, and triggers website generation:
+            <strong><code>POST /api/sites</code></strong>: Parses a JSON payload containing <code>searchId</code>, <code>placeId</code>, and optionally <code>force</code> and <code>improvementPrompt</code>. It fetches Google Places Details and Photo URLs for the business, and triggers website generation:
             <ul>
-                <li><strong>Regeneration &amp; Existing Sites:</strong> If a site already exists in the manifest for the business and <code>force: true</code> is not supplied in the request body, the endpoint returns an HTTP <code>409 Conflict</code> JSON response containing the existing site details, the static URL, and a <code>needsConfirmation: true</code> flag. The UI uses this response to prompt the operator for confirmation before retrying with <code>force: true</code> to overwrite/regenerate the site.</li>
+                <li><strong>Regeneration &amp; Existing Sites:</strong> If a site already exists in the manifest for the business and <code>force: true</code> is not supplied in the request body, the endpoint returns an HTTP <code>409 Conflict</code> JSON response containing the existing site details, the static URL, and a <code>needsConfirmation: true</code> flag. An operator-directed revision may include a trimmed <code>improvementPrompt</code> of at most 4,000 characters, but only with <code>force: true</code> and an existing site. The prior <code>site-data.json</code> brand plan is supplied to the worker as the current draft so it can apply the requested change while preserving unrelated strengths and factual, safety, attribution, booking, map, and accessibility constraints.</li>
                 <li><strong>Fixture Mode (Offline):</strong> Executes synchronously, invoking a fixture-based model simulator, and returns the generated website metadata and URL (HTTP 200).</li>
                 <li><strong>Live Mode:</strong> Queues an asynchronous site generation job running the Mastra agent network, returning a unique <code>jobId</code> (HTTP 202 <code>{ jobId, status, statusUrl }</code>). The UI then polls the job status endpoint.</li>
             </ul>
@@ -91,7 +91,7 @@
             <strong><code>GET /api/sites</code></strong>: Reads and returns the master <code>manifest.json</code> listing all generated websites.
         </li>
         <li>
-            <strong><code>GET /api/settings/providers</code></strong>: Retrieves the status metadata of the configured API providers (Google and OpenAI). Responses redact the raw keys, returning only whether the key is configured, the source (<code>environment</code>, <code>session</code>, or <code>missing</code>), and the last 4 characters if configured.
+            <strong><code>GET /api/settings/providers</code></strong>: Retrieves status metadata for Google, OpenAI, the generation provider, and Cloudflare Pages. Credential responses redact raw keys. Pages status exposes only whether publishing is configured and the configured project name, never the account ID or API token.
         </li>
         <li>
             <strong><code>POST /api/settings/providers</code></strong>: Accepts JSON payload with temporary provider credentials (e.g. <code>{ google: { apiKey }, openai: { apiKey, model } }</code> or flat keys <code>{ googleMapsApiKey, openAiApiKey, openAiModel }</code>). This endpoint is only enabled when <code>CREDENTIAL_ENTRY_MODE=session</code> and stores keys purely in-memory. Mutating requests are subject to origin checks and standard request validation.
@@ -101,6 +101,9 @@
         </li>
         <li>
             <strong><code>POST /api/sites/:slug/keep</code></strong>: Persists the generated website for the prospect. Expects JSON body with <code>{ "placeId": string }</code> (client-supplied storage/hosting fields are ignored). If R2 storage is not configured, returns HTTP 400. If the site has already been kept for the current draft version (idempotency check matching the latest draft generated timestamp), it returns HTTP 200 with <code>{ site, url, keep, alreadyKept: true }</code> without uploading again. Otherwise, it queues an asynchronous keep-site job and returns HTTP 202 <code>{ jobId, status: 'queued', statusUrl: '/api/site-keep-jobs/:jobId' }</code>.
+        </li>
+        <li>
+            <strong><code>POST /api/sites/:slug/publish</code></strong>: Publishes the current generated draft to a pre-existing Cloudflare Pages Direct Upload project. Expects <code>{ "placeId": string }</code>, validates that the slug and place ID identify the same manifest entry, and returns the deployment metadata and shareable URL. Publishing is idempotent for the current <code>generated_at</code> source version. Only customer-safe public assets are uploaded; <code>site-data.json</code>, manifest metadata, dotfiles, and private artifacts are excluded.
         </li>
         <li>
             <strong><code>GET /api/site-keep-jobs/:jobId</code></strong>: Retrieves the status of a queued, running, succeeded, or failed keep-site job, returning its state (<code>queued</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>), stage (<code>queued</code>, <code>packaging</code>, <code>uploading</code>, <code>recording</code>, <code>done</code>, <code>failed</code>), progress message, result (if successful), or error details (if failed).
@@ -156,6 +159,9 @@
                 <li><code>keep_status</code>: State indicating if the current draft has been kept (<code>kept</code> or <code>not_kept</code>).</li>
                 <li><code>latest_kept_version</code>: Metadata of the latest successfully uploaded ZIP bundle. Includes the storage metadata (provider, bucket, key, etag, size in bytes, SHA-256 hash, list of contained files, and upload timestamp) and the hosting metadata scaffold (provider, status, project name, planned URL, publish source, and customer safe publish required flag).</li>
                 <li><code>kept_versions</code>: An array of historic successfully kept versions.</li>
+                <li><code>publish_status</code>: State indicating whether the current generated draft is published (<code>published</code> or <code>unpublished</code>).</li>
+                <li><code>latest_published_deployment</code>: The current draft's Cloudflare Pages deployment ID, URL, project name, publication timestamp, and source generation timestamp.</li>
+                <li><code>published_deployments</code>: Historic successful Pages deployments. Regeneration preserves this history while resetting the current draft to <code>unpublished</code>.</li>
             </ul>
         </li>
         <li>
@@ -371,31 +377,29 @@
                 <li><strong>LLM Quality-Review Bypass:</strong> To optimize API token spend, the pipeline skips the LLM quality-review call when the deterministic markup audits successfully pass. To override this default and explicitly force the LLM quality-review call to run, set any of the following environment variables to <code>true</code>: <code>FORCE_LLM_QUALITY_REVIEW</code>, <code>FORCE_QUALITY_REVIEW</code>, or <code>CONSERVATIVE_QUALITY_REVIEW</code>.</li>
             </ul>
         </li>
-        <li><strong>Cloudflare Keep Site Configuration &amp; Storage Persistence:</strong>
-            Configure website persistence and draft archiving:
+        <li><strong>Cloudflare Draft Storage &amp; Pages Demo Publishing:</strong>
+            R2 retention and public Pages demos are separate operator actions with separate credentials:
             <ul>
-                <li><code>CLOUDFLARE_R2_BUCKET</code>: The name of the Cloudflare R2 bucket.</li>
-                <li><code>CLOUDFLARE_R2_ACCESS_KEY_ID</code>: The R2 access key ID credential.</li>
-                <li><code>CLOUDFLARE_R2_SECRET_ACCESS_KEY</code>: The R2 secret access key credential.</li>
-                <li><code>CLOUDFLARE_R2_ACCOUNT_ID</code>: The Cloudflare account ID, used to construct the endpoint URL (<code>https://${CLOUDFLARE_R2_ACCOUNT_ID}.r2.cloudflarestorage.com</code>) if <code>CLOUDFLARE_R2_ENDPOINT</code> is not set.</li>
-                <li><code>CLOUDFLARE_R2_ENDPOINT</code>: The absolute endpoint URL for S3 client compatibility. If set, overrides the derived account ID endpoint.</li>
-                <li><code>CLOUDFLARE_R2_REGION</code>: The endpoint region. Defaults to <code>auto</code>.</li>
-                <li><code>CLOUDFLARE_R2_PREFIX</code>: The object key prefix/directory inside the bucket. Defaults to <code>kept-sites</code>.</li>
-                <li><code>KEEP_SITE_MAX_ZIP_BYTES</code>: The maximum allowed size of the generated draft ZIP archive. Defaults to <code>26214400</code> (25 MiB).</li>
-                <li><code>CLOUDFLARE_PAGES_PROJECT_NAME</code>: Optional Pages project name. Included in the generated hosting metadata scaffold.</li>
-                <li><code>CLOUDFLARE_PAGES_CUSTOMER_BASE_URL</code>: Optional customer-facing base URL for Pages hosting. Used to construct the planned customer URL in hosting metadata.</li>
-                <li><em>Storage &amp; Publishing Boundary:</em> Kept draft sites are packaged as a private ZIP containing all static website files plus <code>site-data.json</code> (which holds raw Place details and LLM plan metadata). This ZIP is intended for developer/pipeline private retention. Hosting deployment metadata is scaffold-only (no actual Pages deployments are executed). The <code>customer_safe_publish_required</code> flag is set to <code>true</code> to note that deployment must publish only the customer-safe public assets, not the private ZIP contents.</li>
-                <li><em>Redaction Invariant:</em> Environment variables containing credentials and endpoints (including <code>CLOUDFLARE_R2_ACCOUNT_ID</code>, <code>CLOUDFLARE_R2_ENDPOINT</code>, <code>CLOUDFLARE_R2_BUCKET</code>, <code>CLOUDFLARE_R2_ACCESS_KEY_ID</code>, <code>CLOUDFLARE_R2_SECRET_ACCESS_KEY</code>, etc.) are automatically redacted from error responses and logs to prevent secret leaks.</li>
-                <li><em>Cloudflare Drop / Wrangler Boundary:</em> There is no separate production hosting product in the Cloudflare docs literally named <code>Cloudflare Drop</code>. The matching static-site features are Cloudflare Pages Direct Upload and dashboard drag-and-drop; the matching agentic feature is Temporary Cloudflare Accounts for AI agents using <code>npx wrangler deploy --temporary</code>. Pages Direct Upload with Wrangler uses <code>npx wrangler pages deploy &lt;PUBLIC_DIR&gt; --project-name=&lt;PROJECT_NAME&gt;</code>, does not support ZIP uploads, and lists 20,000 files plus 25 MiB per file limits. Dashboard drag-and-drop lists 1,000 files plus 25 MiB per file. Temporary Cloudflare Accounts require Wrangler 4.102.0 or later, produce a claim URL, expire after 60 minutes if unclaimed, and are not for production or CI/CD. Do not add runtime Wrangler shell-outs, Pages API deploys, or temporary-account claim flows in this pass.</li>
+                <li><code>CLOUDFLARE_R2_BUCKET</code>: The private draft archive bucket.</li>
+                <li><code>CLOUDFLARE_R2_ACCESS_KEY_ID</code> and <code>CLOUDFLARE_R2_SECRET_ACCESS_KEY</code>: S3-compatible R2 credentials.</li>
+                <li><code>CLOUDFLARE_R2_ACCOUNT_ID</code>: The Cloudflare account ID used to derive the R2 endpoint and as a fallback for Pages publishing when <code>CLOUDFLARE_ACCOUNT_ID</code> is unset.</li>
+                <li><code>CLOUDFLARE_R2_ENDPOINT</code>, <code>CLOUDFLARE_R2_REGION</code>, and <code>CLOUDFLARE_R2_PREFIX</code>: Optional R2 endpoint, region (default <code>auto</code>), and object prefix (default <code>kept-sites</code>) overrides.</li>
+                <li><code>KEEP_SITE_MAX_ZIP_BYTES</code>: Maximum private ZIP size, defaulting to 25 MiB.</li>
+                <li><code>CLOUDFLARE_ACCOUNT_ID</code>: Cloudflare account containing the Pages project. Falls back to <code>CLOUDFLARE_R2_ACCOUNT_ID</code>.</li>
+                <li><code>CLOUDFLARE_API_TOKEN</code>: API token authorized to upload assets and create deployments for the Pages project.</li>
+                <li><code>CLOUDFLARE_PAGES_PROJECT_NAME</code>: Required name of an existing Direct Upload Pages project. The application does not create projects.</li>
+                <li><em>Storage &amp; Publishing Boundary:</em> Keep Site archives a private ZIP in R2 and may include <code>site-data.json</code>. Publish Demo performs the Pages upload-token, missing-asset, asset-upload, and deployment protocol using MD5 asset hashes. It publishes only customer-safe public files and never uploads <code>site-data.json</code>, manifest metadata, dotfiles, or private ZIPs.</li>
+                <li><em>Idempotency:</em> A source draft identified by its <code>generated_at</code> value is deployed once. Repeated Publish Demo requests return the recorded deployment without another Cloudflare upload. Regeneration preserves deployment history and marks the new draft unpublished.</li>
+                <li><em>Redaction Invariant:</em> Provider status, errors, and logs never expose Cloudflare account IDs, API tokens, R2 credentials, or endpoints.</li>
             </ul>
         </li>
         <li><strong>Pilot Cost Analysis &amp; Storage Footprint:</strong>
-            Persisting drafts has minimal operational cost under pilot volumes (under 100 kept sites/month):
+            Pilot volume remains small, but both storage and public deployments should be monitored:
             <ul>
-                <li>Cloudflare R2 provides a generous free tier of 10 GB-month storage, 1M Class A operations, and 10M Class B operations. Small ZIP drafts will incur no charges or merely pennies.</li>
-                <li>Since Cloudflare Pages hosting is scaffold-only with no API deployments executed, there is no Pages build usage. Future automated Pages deployments should watch the Free plan limit of 500 builds/month and 100 custom domains per Pages project.</li>
-                <li>None of the Cloudflare Pages Direct Upload, dashboard drag-and-drop, Temporary Cloudflare Accounts, or “Drop” mechanisms can replace the cluster-hosted Node dashboard/API because the app needs server routes, auth, SQLite/PVC state, generated-site file storage, and an internal OMP worker.</li>
-                <li>Safe customer publication requires a filtered folder with only public static assets, typically <code>index.html</code> and non-private assets, excluding <code>site-data.json</code>, <code>manifest.json</code>, <code>*-data.json</code>, and private ZIPs. The <code>customer_safe_publish_required</code> flag is the reminder to filter first.</li>
+                <li>R2 private ZIP retention consumes object storage and write/read operations.</li>
+                <li>Each newly generated draft may create at most one Pages deployment through the idempotent publish action. Monitor the limits of the configured Cloudflare plan as pilot volume grows.</li>
+                <li>Pages hosts only generated static demos. It cannot replace the cluster-hosted Node dashboard/API, which still provides auth, server routes, SQLite/PVC state, generated-site storage, and OMP worker integration.</li>
+                <li>Publishing must continue to exclude private generation metadata even if new generated asset types are added later.</li>
             </ul>
         </li>
         <li><strong>Safer Container Runtime Flags:</strong> Run the container with a restricted runtime configuration:

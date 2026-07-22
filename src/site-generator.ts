@@ -254,6 +254,8 @@ export interface MergedBusiness extends Omit<ProspectPlace, 'reviews' | 'photoCa
   photoPlan: BrandPhoto[];
   websiteContent?: string;
   referenceStyleGuide?: string;
+  revisionRequest?: string;
+  currentDraft?: BrandPlan;
 }
 
 export function mergeBusinessDetails({
@@ -1819,6 +1821,13 @@ export interface KeptSiteVersion {
   hosting: KeptSiteHostingScaffold;
 }
 
+export interface PublishedDeployment {
+  id: string;
+  url?: string;
+  project: string;
+  published_at: string;
+  source_generated_at: string;
+}
 export interface ManifestSiteEntry {
   place_id: string;
   name: string;
@@ -1831,6 +1840,9 @@ export interface ManifestSiteEntry {
   keep_status?: 'not_kept' | 'kept';
   latest_kept_version?: KeptSiteVersion;
   kept_versions?: KeptSiteVersion[];
+  publish_status?: 'unpublished' | 'publishing' | 'published' | 'failed';
+  latest_published_deployment?: PublishedDeployment;
+  published_deployments?: PublishedDeployment[];
 }
 
 export interface Manifest {
@@ -1870,10 +1882,13 @@ export interface GenerateBusinessSitesOptions {
   maxPhotoCandidates?: number;
   maxSelectedPhotos?: number;
   styleReferenceGuide?: string;
+  revisionRequest?: string;
+  currentDraft?: BrandPlan;
   onProgress?: SiteGenerationProgressCallback;
   googleMapsBrowserApiKey?: string;
   googleMapsMapId?: string;
 }
+
 
 export async function generateBusinessSites({
   businesses,
@@ -1884,6 +1899,8 @@ export async function generateBusinessSites({
   maxPhotoCandidates = 10,
   maxSelectedPhotos = 6,
   styleReferenceGuide = '',
+  revisionRequest,
+  currentDraft,
   onProgress,
   googleMapsBrowserApiKey,
   googleMapsMapId
@@ -1948,6 +1965,33 @@ export async function generateBusinessSites({
         warnings.push(`Website content import skipped: ${(err as Error).message}`);
       }
     }
+    if (revisionRequest) {
+      let draft = currentDraft;
+      if (!draft) {
+        const previousEntry = previousByPlaceId.get(lead.place_id);
+        if (previousEntry?.site_dir) {
+          const outputRoot = await fs.realpath(outputDir);
+          const configuredSiteDir = previousEntry.site_dir;
+          const candidateDirs = path.isAbsolute(configuredSiteDir)
+            ? [path.resolve(configuredSiteDir)]
+            : [path.resolve(configuredSiteDir), path.resolve(outputRoot, configuredSiteDir)];
+          for (const candidateDir of new Set(candidateDirs)) {
+            try {
+              const realSiteDir = await fs.realpath(candidateDir);
+              const realRelativePath = path.relative(outputRoot, realSiteDir);
+              if (realRelativePath === '' || realRelativePath.startsWith(`..${path.sep}`) || realRelativePath === '..' || path.isAbsolute(realRelativePath)) continue;
+              const previousData = JSON.parse(await fs.readFile(path.join(realSiteDir, 'site-data.json'), 'utf8')) as { brand?: BrandPlan };
+              draft = previousData.brand;
+              if (draft) break;
+            } catch {
+              // Try the next safe interpretation of a relative manifest path.
+            }
+          }
+        }
+      }
+      if (draft) preBrandBusiness.currentDraft = draft;
+      preBrandBusiness.revisionRequest = revisionRequest;
+    }
 
     emitProgress({ stage: 'strategy', message: 'Starting Mastra site-design network' });
     const brandPlan = await llmClient.generateBrandPlan({ business: preBrandBusiness, onProgress });
@@ -1997,6 +2041,7 @@ export async function generateBusinessSites({
     await fs.writeFile(path.join(siteDir, 'site-data.json'), `${JSON.stringify(siteData, null, 2)}\n`, 'utf8');
 
     const previousEntry = previousByPlaceId.get(business.place_id);
+    const published_deployments = previousEntry?.published_deployments;
     const kept_versions = previousEntry?.kept_versions;
     const latest_kept_version = previousEntry?.latest_kept_version;
     let keep_status: 'not_kept' | 'kept' = 'not_kept';
@@ -2015,6 +2060,8 @@ export async function generateBusinessSites({
       generated_at: generatedAt,
       keep_status,
       ...(latest_kept_version ? { latest_kept_version } : {}),
+      publish_status: 'unpublished',
+      ...(published_deployments ? { published_deployments } : {}),
       ...(kept_versions ? { kept_versions } : {})
     };
     generatedSites.push(siteEntry);

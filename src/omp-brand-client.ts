@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { BrandPlanClient, GenerateBrandPlanArgs } from './brand-client.js';
 import type { BrandInput, BrandInputBusiness, BrandPlan } from './llm-client.js';
 import { buildBrandInput } from './llm-client.js';
-import { OMP_WEBPAGE_CONTRACT } from './brand-guidance.js';
+import { OMP_WEBPAGE_CONTRACT, buildRevisionGuidance } from './brand-guidance.js';
 
 export const DEFAULT_OMP_MODEL = 'google-antigravity/gemini-3.5-flash:high';
 export const DEFAULT_OMP_FALLBACK_MODEL = 'gpt-5.4-mini';
@@ -143,6 +143,7 @@ ${OMP_WEBPAGE_CONTRACT}
 
 Business input JSON:
 ${businessPayload}
+${buildRevisionGuidance(brandInput)}
 
 Return one compact valid JSON object only. Do not include Markdown fences, prose, comments, or text outside the object. Every value must be a valid JSON string: escape every internal double quote as \\" and every newline as \\n. Prefer single quotes for HTML attributes when possible to reduce escaping. The object must match:
 {

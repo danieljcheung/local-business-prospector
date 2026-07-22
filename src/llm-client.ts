@@ -164,6 +164,8 @@ export interface BrandInput {
   photoCandidates: BrandInputPhotoCandidate[];
   websiteContent?: string;
   referenceStyleGuide?: string;
+  revisionRequest?: string;
+  currentDraft?: BrandPlan;
 }
 
 export interface BrandInputBusiness {
@@ -201,6 +203,8 @@ export interface BrandInputBusiness {
     authorAttributions?: unknown[];
     googleMapsUri?: string;
   }>;
+  revisionRequest?: string;
+  currentDraft?: BrandPlan;
   websiteContent?: string;
   referenceStyleGuide?: string;
 }
@@ -243,6 +247,8 @@ export function buildBrandInput(business: BrandInputBusiness): BrandInput {
     weekdayHours: business?.weekday_hours || business?.regularOpeningHours?.weekdayDescriptions || '',
     reviews: Array.isArray(business?.reviews) ? business.reviews : [],
     photoCandidates,
+    revisionRequest: typeof business?.revisionRequest === 'string' ? business.revisionRequest.trim().slice(0, 4000) : undefined,
+    currentDraft: business?.currentDraft,
     websiteContent: business?.websiteContent || '',
     referenceStyleGuide: business?.referenceStyleGuide || ''
   };

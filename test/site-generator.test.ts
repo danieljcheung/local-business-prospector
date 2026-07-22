@@ -2842,3 +2842,38 @@ test('normalizeMaps injects server-side iframe inside map-wrapper when inline JS
   assert.strictEqual(firstIdx, lastIdx, 'Fallback script helper should only be injected once (idempotent)');
 });
 
+test('generation injects prior brand as currentDraft only for revisions', async () => {
+  const placesClient = new PlacesClient({ apiKey: 'fake', fixturePath: placesFixturePath, detailsFixturePath, photoFixturePath });
+  const leads = await runProspecting({ area: 'Austin, TX', categories: ['nail salon'], limit: 1, client: placesClient });
+  const captured: Array<{ revisionRequest?: string; currentDraft?: BrandPlan }> = [];
+  const llmClient = { generateBrandPlan: async ({ business }: { business: BrandInput }) => { captured.push({ revisionRequest: business.revisionRequest, currentDraft: business.currentDraft }); return validBrand; } };
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-revision-draft-'));
+  const slug = 'old-austin-nail-spa-placenai'; const prior = { ...validBrand, hero: { ...validBrand.hero, headline: 'Prior headline' } };
+  await fs.mkdir(path.join(outputDir, slug), { recursive: true });
+  await fs.writeFile(path.join(outputDir, slug, 'site-data.json'), JSON.stringify({ brand: prior }));
+  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify({
+    generated_at: null,
+    output_dir: outputDir,
+    sites: [{ place_id: leads[0].place_id, name: 'Old Austin Nail Spa', slug, site_dir: path.join(outputDir, slug), site_index: path.join(outputDir, slug, 'index.html'), status: 'generated', warnings: [] }]
+  }));
+  try {
+    await generateBusinessSites({ businesses: leads, placesClient, llmClient, outputDir, businessId: leads[0].place_id, revisionRequest: 'Make it calmer' });
+    assert.equal(captured[0].revisionRequest, 'Make it calmer'); assert.deepEqual(captured[0].currentDraft, prior);
+    captured.length = 0;
+    const outsideDir = path.join(path.dirname(outputDir), 'lbp-revision-outside');
+    await fs.mkdir(outsideDir, { recursive: true });
+    const outsideBrand = { ...validBrand, hero: { ...validBrand.hero, headline: 'Escaped headline' } };
+    await fs.writeFile(path.join(outsideDir, 'site-data.json'), JSON.stringify({ brand: outsideBrand }));
+    await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify({
+      generated_at: null,
+      output_dir: outputDir,
+      sites: [{ place_id: leads[0].place_id, name: 'Unsafe', slug: 'unsafe', site_dir: '../lbp-revision-outside', site_index: '', status: 'generated', warnings: [] }]
+    }));
+    await generateBusinessSites({ businesses: leads, placesClient, llmClient, outputDir, businessId: leads[0].place_id, revisionRequest: 'Do not escape' });
+    assert.equal(captured[0].currentDraft, undefined);
+    await fs.rm(outsideDir, { recursive: true, force: true });
+    captured.length = 0;
+    await generateBusinessSites({ businesses: leads, placesClient, llmClient, outputDir: path.join(outputDir, 'ordinary'), businessId: leads[0].place_id });
+    assert.equal(captured[0].revisionRequest, undefined); assert.equal(captured[0].currentDraft, undefined);
+  } finally { await fs.rm(outputDir, { recursive: true, force: true }); }
+});

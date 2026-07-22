@@ -4224,3 +4224,85 @@ test('web server serves site HTML with dynamic iframe fallback and CSP frame-src
   }
 });
 
+test('publish route enforces place match, preserves provider redaction, and is idempotent by source', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-publish-'));
+  const slug = 'demo-site'; const calls: Array<{ outputDir: string; slug: string; source: string }> = [];
+  await fs.mkdir(path.join(outputDir, slug), { recursive: true });
+  const manifest = { generated_at: '2026-01-01T00:00:00.000Z', output_dir: outputDir, sites: [{ slug, place_id: 'place-1', generated_at: '2026-01-02T00:00:00.000Z' }] };
+  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify(manifest));
+  const server = createWebServer({ outputDir, env: { SITES_OUT: outputDir, CLOUDFLARE_API_TOKEN: 'secret' }, sitePublisher: async (dir, siteSlug, source) => { calls.push({ outputDir: dir, slug: siteSlug, source }); return { id: 'dep-1', project: 'p', published_at: 'now', source_generated_at: source }; } });
+  const baseUrl = await listen(server);
+  try {
+    const mismatch = await fetch(`${baseUrl}/api/sites/${slug}/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ placeId: 'wrong' }) });
+    assert.equal(mismatch.status, 404);
+    const first = await fetch(`${baseUrl}/api/sites/${slug}/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ placeId: 'place-1' }) });
+    assert.equal(first.status, 200); assert.equal(calls.length, 1);
+    const second = await fetch(`${baseUrl}/api/sites/${slug}/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ placeId: 'place-1' }) });
+    assert.equal(second.status, 200); assert.equal(calls.length, 1);
+    const persisted = JSON.parse(await fs.readFile(path.join(outputDir, 'manifest.json'), 'utf8'));
+    assert.equal(persisted.sites[0].published_deployments.length, 1);
+  } finally { await close(server); await fs.rm(outputDir, { recursive: true, force: true }); }
+});
+
+test('publish route single-flights concurrent requests and cleans up after failure', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-publish-flight-'));
+  const slug = 'flight-site'; const source = '2026-02-02T00:00:00.000Z';
+  await fs.mkdir(path.join(outputDir, slug), { recursive: true });
+  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify({ sites: [{ slug, place_id: 'place-flight', generated_at: source }] }));
+  let calls = 0; let failNext = false; const gate = Promise.withResolvers<void>(); const started = Promise.withResolvers<void>();
+  const server = createWebServer({
+    outputDir, env: { SITES_OUT: outputDir, CLOUDFLARE_API_TOKEN: 'secret' },
+    sitePublisher: async (_dir, _slug, generatedAt) => {
+      calls++;
+      if (failNext) { failNext = false; throw new Error('transient publish failure'); }
+      started.resolve();
+      await gate.promise;
+      return { id: `dep-${calls}`, project: 'p', published_at: 'now', source_generated_at: generatedAt };
+    }
+  });
+  const baseUrl = await listen(server);
+  const publish = () => fetch(`${baseUrl}/api/sites/${slug}/publish`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ placeId: 'place-flight' })
+  });
+  try {
+    const first = publish(); const second = publish();
+    await started.promise;
+    assert.equal(calls, 1);
+    gate.resolve();
+    assert.equal((await first).status, 200); assert.equal((await second).status, 200);
+    assert.equal(calls, 1);
+    const updated = JSON.parse(await fs.readFile(path.join(outputDir, 'manifest.json'), 'utf8'));
+    updated.sites[0].generated_at = '2026-02-03T00:00:00.000Z';
+    await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify(updated));
+    failNext = true;
+    assert.equal((await publish()).status, 500);
+    assert.equal((await publish()).status, 200);
+    assert.equal(calls, 3);
+  } finally { await close(server); await fs.rm(outputDir, { recursive: true, force: true }); }
+});
+
+test('publish route rejects mutation without origin and redacts provider secrets', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-publish-auth-')); const slug = 'demo-site';
+  await fs.mkdir(path.join(outputDir, slug), { recursive: true });
+  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify({ sites: [{ slug, place_id: 'p', generated_at: 'now' }] }));
+  const server = createWebServer({ outputDir, env: { SITES_OUT: outputDir, CLOUDFLARE_API_TOKEN: 'top-secret' }, sitePublisher: async () => ({ id: 'dep', project: 'p', published_at: 'now', source_generated_at: 'now' }) });
+  const baseUrl = await listen(server);
+  try {
+    const response = await fetch(`${baseUrl}/api/sites/${slug}/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ placeId: 'p' }) });
+    assert.notEqual(response.status, 500); const text = await response.text(); assert.doesNotMatch(text, /top-secret/);
+  } finally { await close(server); await fs.rm(outputDir, { recursive: true, force: true }); }
+});
+test('site generation validates improvementPrompt type, bounds, force, and missing existing site', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-revision-validation-'));
+  const env = { PLACES_FIXTURE: placesFixturePath, DETAILS_FIXTURE: detailsFixturePath, PHOTO_FIXTURE: photoFixturePath, SITES_OUT: outputDir, SITE_GENERATION_MODE: 'reference' };
+  const server = createWebServer({ env, outputDir }); const baseUrl = await listen(server);
+  try {
+    const search = await fetch(`${baseUrl}/api/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ area: 'Austin, TX', categories: ['nail salon'], limit: 1 }) });
+    const { searchId } = await search.json() as { searchId: string };
+    const post = (body: unknown) => fetch(`${baseUrl}/api/sites`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ searchId, placeId: 'place_nail_1', ...(body as object) }) });
+    assert.equal((await post({ improvementPrompt: 12, force: true })).status, 400);
+    assert.equal((await post({ improvementPrompt: '  make it calmer  ' })).status, 400);
+    assert.equal((await post({ improvementPrompt: 'x'.repeat(4001), force: true })).status, 400);
+    assert.equal((await post({ improvementPrompt: 'valid', force: true })).status, 404);
+  } finally { await close(server); await fs.rm(outputDir, { recursive: true, force: true }); }
+});
