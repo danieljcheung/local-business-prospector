@@ -9,7 +9,7 @@ import type { BrandInput, BrandInputBusiness, BrandPlan } from './llm-client.js'
 import { buildBrandInput } from './llm-client.js';
 import { OMP_WEBPAGE_CONTRACT, buildRevisionGuidance, sanitizePromptPayload } from './brand-guidance.js';
 
-export const DEFAULT_OMP_MODEL = 'google-antigravity/gemini-3.5-flash:high';
+export const DEFAULT_OMP_MODEL = 'google-antigravity/gemini-3.6-flash-high';
 export const DEFAULT_OMP_FALLBACK_MODEL = 'gpt-5.4-mini';
 export const DEFAULT_SYSTEM_PROMPT = 'You are a premium local business web design agent. Output compact valid JSON only: no Markdown fences, prose, comments, or tool-call text.';
 export const DEFAULT_OMP_SKILLS = 'design-taste-frontend';

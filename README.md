@@ -118,7 +118,7 @@ To support prospecting and showcase high-fidelity design potential, generated na
 *   `OMP_WORKER_URL`: Absolute URL for the internal ClusterIP-only OMP worker service, for example `http://<internal-omp-worker-service>:8788`. Required for production `SITE_GENERATION_MODE=omp`.
 *   `OMP_WORKER_TOKEN`: Optional bearer token sent from the dashboard to the OMP worker. In Kubernetes, source it from a Secret.
 *   `OMP_RPC_COMMAND`: Local subprocess fallback command. Defaults to `'omp'` and is used only when OMP mode has no worker URL.
-*   `OMP_RPC_MODEL`: Preferred OMP model sent to the worker or local subprocess when unset by explicit args. Defaults to `google-antigravity/gemini-3.5-flash:high`.
+*   `OMP_RPC_MODEL`: Preferred OMP model sent to the worker or local subprocess when unset by explicit args. Defaults to `google-antigravity/gemini-3.6-flash-high`.
 *   `OMP_RPC_FALLBACK_MODEL`: Fallback OMP model. Defaults to `gpt-5.4-mini`.
 *   `OMP_RPC_SKILLS`: Skill filter sent when skills are enabled. Defaults to `design-taste-frontend`.
 *   `OMP_RPC_AUTO_APPROVE`: Defaults to enabled so noninteractive OMP tool/subagent calls do not hang awaiting approval.

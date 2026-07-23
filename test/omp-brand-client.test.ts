@@ -41,6 +41,7 @@ class MockChildProcess extends EventEmitter {
 }
 
 test('OmpBrandClient defaults and configuration', () => {
+  assert.strictEqual(DEFAULT_OMP_MODEL, 'google-antigravity/gemini-3.6-flash-high');
   const originalEnvCommand = process.env.OMP_RPC_COMMAND;
   const originalEnvArgs = process.env.OMP_RPC_ARGS;
   const originalEnvTimeout = process.env.OMP_GENERATION_TIMEOUT_MS;

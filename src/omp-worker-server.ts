@@ -352,7 +352,7 @@ export async function handleOmpWorkerRequest(
       autoApprove: optionsPayload.autoApprove,
     };
 
-    const defaultModel = env.OMP_RPC_MODEL || 'google-antigravity/gemini-3.5-flash:high';
+    const defaultModel = env.OMP_RPC_MODEL || 'google-antigravity/gemini-3.6-flash-high';
     const model = optionsPayload.model || defaultModel;
     const initialArgs = buildDefaultOmpPrintArgs(model, defaultArgsOptions);
 
