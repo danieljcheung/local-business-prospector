@@ -16,7 +16,7 @@ import {
 } from './search-model.js';
 import { PlacesClient } from './client.js';
 import { runProspecting, type ProspectPlace } from './prospector.js';
-import { generateBusinessSites, readSiteManifest, normalizeMaps, type ManifestSiteEntry, type PublishedDeployment } from './site-generator.js';
+import { generateBusinessSites, readSiteManifest, normalizeMaps, validateBookingEmbedConfig, type ManifestSiteEntry, type PublishedDeployment, type BookingEmbedConfig } from './site-generator.js';
 import { publishCloudflarePages, getCloudflarePagesStatus, type SitePublisherOptions } from './site-publisher.js';
 import { DEFAULT_BRAND_MODEL, type BrandPlanClient, type SiteGenerationProgressCallback } from './brand-client.js';
 import { FixtureBrandClient } from './fixture-brand-client.js';
@@ -27,6 +27,7 @@ import { SiteGenerationJobStore, getDefaultMaxActiveJobs } from './site-generati
 import { KeepSiteJobStore } from './keep-site-jobs.js';
 import { getKeepSiteConfig, keepGeneratedSite, type KeepGeneratedSiteInput, type KeepSiteResult } from './site-keeper.js';
 import { DataStore, type SavedSearch, type CallTracking } from './data-store.js';
+import { handoffProspect } from './onboarding-handoff.js';
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -61,6 +62,7 @@ const REDACTED_ENV_NAMES = [
   'AUTH_MODE',
   'OPERATOR_TOKEN',
   'TRUSTED_PROXY_SECRET',
+  'BOOKING_HANDOFF_TOKEN',
   'ALLOW_UNAUTHENTICATED_PUBLIC',
   'CLOUDFLARE_R2_ACCOUNT_ID',
   'CLOUDFLARE_R2_ENDPOINT',
@@ -878,6 +880,20 @@ export function createWebServer({
     }
     return null;
   }
+  async function handleApiOnboardingFromProspect(req: http.IncomingMessage, res: http.ServerResponse) {
+    if (!validateMutatingRequest(req, res, env)) return;
+    let body: Record<string, unknown>;
+    try { body = (await readJsonBody(req)) as Record<string, unknown>; }
+    catch (error) { sendError(res, errorStatus(error, 400), 'Invalid request'); return; }
+    const searchId = typeof body.searchId === 'string' ? body.searchId : '';
+    const placeId = typeof body.placeId === 'string' ? body.placeId : '';
+    const result = await handoffProspect({ searchId, placeId }, {
+      dataStore, placesClient: getPlacesClient(),
+      config: { bookingApiUrl: env.BOOKING_API_URL, bookingHandoffToken: env.BOOKING_HANDOFF_TOKEN }
+    });
+    sendJson(res, result.status, result.body);
+  }
+
 
   async function handleApiSearch(req: http.IncomingMessage, res: http.ServerResponse) {
     if (!validateMutatingRequest(req, res, env)) {
@@ -1684,6 +1700,14 @@ export function createWebServer({
       sendError(res, errorStatus(error, 400), err.message);
       return;
     }
+    let bookingEmbed: BookingEmbedConfig | undefined;
+    if (Object.prototype.hasOwnProperty.call(bodyObj, 'bookingEmbed')) {
+      bookingEmbed = validateBookingEmbedConfig(bodyObj.bookingEmbed, env.BOOKING_EMBED_ORIGIN, env.BOOKING_API_ORIGIN);
+      if (!bookingEmbed) {
+        sendError(res, 400, 'bookingEmbed must use an allowed HTTPS script/API origin, bk_pub_ tenant key, and inline, modal, or page mode');
+        return;
+      }
+    }
 
     const searchId = typeof bodyObj.searchId === 'string' ? bodyObj.searchId : '';
     if (!searchId || !/^[a-zA-Z0-9_-]+$/.test(searchId)) {
@@ -1770,7 +1794,8 @@ export function createWebServer({
         onProgress,
         googleMapsBrowserApiKey: env.GOOGLE_MAPS_BROWSER_API_KEY,
         revisionRequest: hasImprovementPrompt ? improvementPrompt : undefined,
-        googleMapsMapId: env.GOOGLE_MAPS_MAP_ID
+        googleMapsMapId: env.GOOGLE_MAPS_MAP_ID,
+        bookingEmbed
       });
       const site = manifest.sites.find(item => item.place_id === placeId);
       if (!site) {
@@ -1779,24 +1804,6 @@ export function createWebServer({
       await updateGeneratedLeadState(searchId, session);
       return { site, url: `/sites/${site.slug}/index.html` };
     };
-
-    if (env.LLM_FIXTURE) {
-      try {
-        sendJson(res, 200, await runGeneration());
-      } catch (error) {
-        const err = error as Error;
-        if (err.message === `Business not found: ${placeId}`) {
-          sendError(res, 404, err.message);
-          return;
-        }
-        if (err.message.includes('Generation failed:')) {
-          sendError(res, 400, err.message);
-          return;
-        }
-        sendError(res, 500, err.message);
-      }
-      return;
-    }
 
     let job: ReturnType<SiteGenerationJobStore['create']>;
     try {
@@ -2193,6 +2200,10 @@ export function createWebServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/onboarding/from-prospect') {
+        await handleApiOnboardingFromProspect(req, res);
+        return;
+      }
       if (req.method === 'POST' && pathname === '/api/search') {
         await handleApiSearch(req, res);
         return;

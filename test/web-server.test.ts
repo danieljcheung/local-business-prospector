@@ -244,10 +244,29 @@ test('web server serves UI, searches fixtures, generates a site, and serves gene
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ searchId: searchData.searchId, placeId: 'place_nail_1' })
     });
-    assert.strictEqual(generateResponse.status, 200);
-    const generateData = (await generateResponse.json()) as Record<string, unknown>;
-    assert.strictEqual(generateData.url, '/sites/austin-nail-spa-placenai/index.html');
-    assert.ok(generateData.site);
+    assert.strictEqual(generateResponse.status, 202);
+    const generateData = (await generateResponse.json()) as { jobId: string; status: string; statusUrl: string };
+    assert.ok(generateData.jobId);
+    assert.strictEqual(generateData.status, 'queued');
+    assert.strictEqual(generateData.statusUrl, `/api/site-jobs/${generateData.jobId}`);
+    let attempts = 0;
+    let jobState = 'queued';
+    let jobResult: { site?: Record<string, unknown>; url?: string } | undefined;
+    while (attempts < 50) {
+      const jobResponse = await fetch(`${baseUrl}${generateData.statusUrl}`);
+      assert.strictEqual(jobResponse.status, 200);
+      const jobData = (await jobResponse.json()) as { state: string; result?: { site?: Record<string, unknown>; url?: string } };
+      jobState = jobData.state;
+      if (jobState === 'succeeded' || jobState === 'failed') {
+        jobResult = jobData.result;
+        break;
+      }
+      attempts++;
+      await Promise.resolve();
+    }
+    assert.strictEqual(jobState, 'succeeded');
+    assert.ok(jobResult);
+    assert.strictEqual(jobResult?.url, '/sites/austin-nail-spa-placenai/index.html');
 
     const siteResponse = await fetch(`${baseUrl}/sites/austin-nail-spa-placenai/index.html`);
     assert.strictEqual(siteResponse.status, 200);
@@ -2868,6 +2887,103 @@ test('web server: reference generation mode allows /api/sites generation without
     const foundSections = sectionMatches.map(m => m[1]);
     const expectedSections = ['hero', 'about', 'services', 'reviewsProof', 'gallery', 'bookingPreview', 'contactVisit'];
     assert.deepStrictEqual(foundSections, expectedSections, 'Sections order check');
+  } finally {
+    await close(server);
+    await fs.rm(outputDir, { recursive: true, force: true });
+  }
+});
+
+test('web server: queued booking embed generation renders customer-safe modal markup and CSP', async () => {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lbp-web-booking-embed-'));
+  const env = {
+    PLACES_FIXTURE: placesFixturePath,
+    DETAILS_FIXTURE: detailsFixturePath,
+    PHOTO_FIXTURE: photoFixturePath,
+    SITES_OUT: outputDir,
+    SITE_GENERATION_MODE: 'reference',
+    BOOKING_EMBED_ORIGIN: 'https://cdn.example.test',
+    BOOKING_API_ORIGIN: 'https://book.example.test',
+  };
+  const server = createWebServer({ env, outputDir });
+  const baseUrl = await listen(server);
+
+  const sleep = (ms: number): Promise<void> => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, ms);
+    return promise;
+  };
+
+  try {
+    const searchResponse = await fetch(`${baseUrl}/api/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ area: 'Austin, TX', categories: ['nail salon'], limit: 1 }),
+    });
+    assert.strictEqual(searchResponse.status, 200);
+    const searchData = (await searchResponse.json()) as { searchId?: string; businesses?: Array<{ place_id?: string }> };
+    assert.ok(searchData.searchId);
+    assert.strictEqual(searchData.businesses?.[0]?.place_id, 'place_nail_1');
+
+    const generateResponse = await fetch(`${baseUrl}/api/sites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        searchId: searchData.searchId,
+        placeId: 'place_nail_1',
+        bookingEmbed: {
+          scriptUrl: 'https://cdn.example.test/embed/v1/booking.js',
+          apiOrigin: 'https://book.example.test',
+          tenantKey: 'bk_pub_route_test',
+          mode: 'modal',
+        },
+      }),
+    });
+    assert.strictEqual(generateResponse.status, 202);
+    const generateData = (await generateResponse.json()) as {
+      jobId: string;
+      status: string;
+      statusUrl: string;
+    };
+    assert.strictEqual(generateData.status, 'queued');
+    assert.strictEqual(generateData.statusUrl, `/api/site-jobs/${generateData.jobId}`);
+
+    let jobState = 'queued';
+    let jobResult: { site?: { slug?: string; generated_at?: string }; url?: string } | undefined;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const jobResponse = await fetch(`${baseUrl}${generateData.statusUrl}`);
+      assert.strictEqual(jobResponse.status, 200);
+      const jobData = (await jobResponse.json()) as {
+        state: string;
+        result?: { site?: { slug?: string; generated_at?: string }; url?: string };
+        error?: string;
+      };
+      jobState = jobData.state;
+      if (jobState === 'succeeded' || jobState === 'failed') {
+        jobResult = jobData.result;
+        if (jobState === 'failed') assert.fail(`booking embed generation failed: ${jobData.error ?? 'unknown error'}`);
+        break;
+      }
+      await sleep(50);
+    }
+
+    assert.strictEqual(jobState, 'succeeded');
+    assert.ok(jobResult?.url);
+    assert.ok(jobResult?.site?.slug);
+    assert.ok(jobResult?.site?.generated_at);
+
+    const siteResponse = await fetch(`${baseUrl}${jobResult!.url}`);
+    assert.strictEqual(siteResponse.status, 200);
+    const siteHtml = await siteResponse.text();
+    assert.strictEqual((siteHtml.match(/data-booking-trigger/g) ?? []).length, 1);
+    assert.match(
+      siteHtml,
+      /<local-business-booking\b[^>]*tenant-key="bk_pub_route_test"[^>]*api-origin="https:\/\/book\.example\.test"[^>]*mode="modal"/,
+    );
+    assert.match(siteHtml, /<script[^>]+src="https:\/\/cdn\.example\.test\/embed\/v1\/booking\.js"/);
+    assert.match(siteHtml, /Content-Security-Policy/);
+    assert.match(siteHtml, /script-src 'unsafe-inline' https:\/\/cdn\.example\.test/);
+    assert.match(siteHtml, /connect-src 'self' https:\/\/cdn\.example\.test https:\/\/book\.example\.test/);
+    assert.doesNotMatch(siteHtml, /BOOKING_HANDOFF_TOKEN|Bearer\s|sk-[A-Za-z0-9]/);
   } finally {
     await close(server);
     await fs.rm(outputDir, { recursive: true, force: true });

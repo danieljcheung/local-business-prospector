@@ -21,7 +21,7 @@ import { hasPublicProvenance, FORBIDDEN_PROVENANCE_PHRASES, OMP_WEBPAGE_CONTRACT
 import { ReferenceDraftClient } from '../src/reference-draft-client.js';
 import { Agent } from '@mastra/core/agent';
 import { sectionDraftingStep } from '../src/mastra/site-design-workflow.js';
-import { generateBusinessSites, renderBusinessSite, sanitizeHtml, sanitizeCss, processPhotosAndAttributions, isPrivateIp, fetchWithSsrfGuard, normalizeMaps } from '../src/site-generator.js';
+import { generateBusinessSites, renderBusinessSite, sanitizeHtml, sanitizeCss, processPhotosAndAttributions, isPrivateIp, fetchWithSsrfGuard, normalizeMaps, validateBookingEmbedConfig } from '../src/site-generator.js';
 import { type DnsLookupCallback, type DnsLookupFn, type MergedBusiness } from '../src/site-generator.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -829,6 +829,26 @@ test('renderBusinessSite in OMP/trusted mode preserves script tags, page_js, for
     assert.ok(html.includes('test-map-id'), 'Should replace map ID placeholder');
     assert.ok(!html.includes('__GOOGLE_MAPS_BROWSER_API_KEY__'), 'Should not have raw key placeholder left');
     assert.ok(!html.includes('__GOOGLE_MAPS_MAP_ID__'), 'Should not have raw map ID placeholder left');
+    const liveHtml = renderBusinessSite({
+      business: {
+        name: 'Custom OMP Biz',
+        reviews: [],
+        photoCandidates: fakeCandidates,
+        photoPlan: [],
+        weekday_hours: '',
+        category: 'nail salon'
+      } as unknown as MergedBusiness,
+      brand: customBrand,
+      bookingEmbed: {
+        scriptUrl: 'https://cdn.example.test/embed/v1/booking.js',
+        apiOrigin: 'https://book.example.test',
+        tenantKey: 'bk_pub_demo',
+        mode: 'modal'
+      }
+    });
+    assert.ok(liveHtml.includes('data-booking-trigger'), 'Configured trusted output should include a live modal trigger');
+    assert.ok(liveHtml.includes('api-origin="https://book.example.test"'), 'Configured trusted output should pass the booking API origin');
+    assert.ok(liveHtml.includes('connect-src \'self\' https://cdn.example.test https://book.example.test'), 'Configured trusted output should allow script and API origins');
   } finally {
     process.env.GOOGLE_MAPS_BROWSER_API_KEY = originalEnvBrowserKey;
     process.env.GOOGLE_MAPS_MAP_ID = originalEnvMapId;
@@ -2876,4 +2896,43 @@ test('generation injects prior brand as currentDraft only for revisions', async 
     await generateBusinessSites({ businesses: leads, placesClient, llmClient, outputDir: path.join(outputDir, 'ordinary'), businessId: leads[0].place_id });
     assert.equal(captured[0].revisionRequest, undefined); assert.equal(captured[0].currentDraft, undefined);
   } finally { await fs.rm(outputDir, { recursive: true, force: true }); }
+});
+
+test('booking embed config validates allowlisted script/API origins, key, and mode', () => {
+  const valid = validateBookingEmbedConfig({
+    scriptUrl: 'https://cdn.example.test/embed/v1/booking.js',
+    apiOrigin: 'https://book.example.test',
+    tenantKey: 'bk_pub_demo_123',
+    mode: 'modal'
+  }, 'https://cdn.example.test', 'https://book.example.test');
+  assert.deepStrictEqual(valid, {
+    scriptUrl: 'https://cdn.example.test/embed/v1/booking.js',
+    apiOrigin: 'https://book.example.test',
+    tenantKey: 'bk_pub_demo_123',
+    mode: 'modal'
+  });
+  assert.equal(validateBookingEmbedConfig(undefined, 'https://book.example.test'), undefined);
+  assert.equal(validateBookingEmbedConfig({ scriptUrl: 'https://evil.test/x.js', tenantKey: 'bk_pub_demo', mode: 'inline' }, 'https://book.example.test'), undefined);
+  assert.equal(validateBookingEmbedConfig({ scriptUrl: 'https://book.example.test/x.js', apiOrigin: 'https://evil.test', tenantKey: 'bk_pub_demo', mode: 'inline' }, 'https://book.example.test', 'https://book.example.test'), undefined);
+  assert.equal(validateBookingEmbedConfig({ scriptUrl: 'https://book.example.test/x.js', tenantKey: 'secret', mode: 'inline' }, 'https://book.example.test'), undefined);
+  assert.equal(validateBookingEmbedConfig({ scriptUrl: 'https://book.example.test/x.js', tenantKey: 'bk_pub_demo', mode: 'popup' }, 'https://book.example.test'), undefined);
+});
+
+test('live modal booking render includes trigger, API origin, CSP, and no privileged secret', () => {
+  const business = {
+    name: 'Austin Nail Spa', category: 'nail salon', types: ['nail salon'],
+    reviews: [], photoCandidates: [], photoPlan: [], weekday_hours: '',
+    bookingEmbed: { scriptUrl: 'https://cdn.example.test/embed/v1/booking.js', apiOrigin: 'https://book.example.test', tenantKey: 'bk_pub_demo', mode: 'modal' }
+  } as unknown as MergedBusiness;
+  const brand = {
+    page_html: '<!doctype html><html><head></head><body><section data-section="bookingPreview">old</section></body></html>',
+    page_css: '.booking-preview-module{}', design_rationale: 'test', photoPlan: []
+  } as unknown as BrandPlan;
+  const html = renderBusinessSite({ business, brand, bookingEmbed: business.bookingEmbed });
+  assert.match(html, /https:\/\/cdn\.example\.test\/embed\/v1\/booking\.js/);
+  assert.match(html, /data-booking-trigger/);
+  assert.match(html, /api-origin="https:\/\/book\.example\.test"/);
+  assert.match(html, /script-src 'unsafe-inline' https:\/\/cdn\.example\.test/);
+  assert.match(html, /connect-src 'self' https:\/\/cdn\.example\.test https:\/\/book\.example\.test/);
+  assert.doesNotMatch(html, /BOOKING_HANDOFF_TOKEN|sk-[A-Za-z0-9_-]+|Bearer\s+/i);
 });

@@ -256,6 +256,44 @@ export interface MergedBusiness extends Omit<ProspectPlace, 'reviews' | 'photoCa
   referenceStyleGuide?: string;
   revisionRequest?: string;
   currentDraft?: BrandPlan;
+  bookingEmbed?: BookingEmbedConfig;
+}
+export interface BookingEmbedConfig {
+  scriptUrl: string;
+  tenantKey: string;
+  mode: 'inline' | 'modal' | 'page';
+  apiOrigin?: string;
+}
+
+export function validateBookingEmbedConfig(
+  value: unknown,
+  origin = process.env.BOOKING_EMBED_ORIGIN,
+  apiOrigin = process.env.BOOKING_API_ORIGIN,
+): BookingEmbedConfig | undefined {
+  if (!value || typeof value !== 'object' || !origin) return undefined;
+  const input = value as Record<string, unknown>;
+  if (typeof input.scriptUrl !== 'string' || typeof input.tenantKey !== 'string' || typeof input.mode !== 'string') return undefined;
+  let script: URL;
+  let configured: URL;
+  let api: URL;
+  try {
+    script = new URL(input.scriptUrl);
+    configured = new URL(origin);
+    const configuredApi = apiOrigin ? new URL(apiOrigin) : script;
+    api = new URL(typeof input.apiOrigin === 'string' ? input.apiOrigin : configuredApi.origin);
+    if (script.protocol !== 'https:' || script.origin !== configured.origin ||
+        api.protocol !== 'https:' || api.origin !== configuredApi.origin) return undefined;
+  } catch {
+    return undefined;
+  }
+  if (!/^bk_pub_[A-Za-z0-9_-]+$/.test(input.tenantKey)) return undefined;
+  if (!['inline', 'modal', 'page'].includes(input.mode)) return undefined;
+  return {
+    scriptUrl: script.href,
+    tenantKey: input.tenantKey,
+    mode: input.mode as BookingEmbedConfig['mode'],
+    apiOrigin: api.origin,
+  };
 }
 
 export function mergeBusinessDetails({
@@ -1013,6 +1051,16 @@ function renderBookingPreviewScript(phone: string): string {
   modal.addEventListener('click', function(event) { if (event.target === modal) close(); });
 })();`;
 }
+function renderLiveBookingSection(config: BookingEmbedConfig): string {
+  const scriptUrl = escapeHtml(config.scriptUrl);
+  const tenantKey = escapeHtml(config.tenantKey);
+  const apiOrigin = escapeHtml(config.apiOrigin ?? new URL(config.scriptUrl).origin);
+  const mode = escapeHtml(config.mode);
+  const trigger = config.mode === 'modal'
+    ? '<button type="button" class="booking-live-trigger" data-booking-trigger>Book online</button>'
+    : '';
+  return `<section data-section="bookingPreview" class="booking-preview-module booking-widget-live">${trigger}<local-business-booking tenant-key="${tenantKey}" api-origin="${apiOrigin}" mode="${mode}"></local-business-booking><script async src="${scriptUrl}"></script></section>`;
+}
 
 function renderBookingPreviewSection(business: MergedBusiness): string {
   const rawBusiness = business as unknown as {
@@ -1543,10 +1591,8 @@ export function normalizeMaps(html: string, mapsBrowserKey: string, mapsMapId: s
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', scan);
   }
-  window.addEventListener('load', scan);
-  if (typeof MutationObserver !== 'undefined') {
-    var observer = new MutationObserver(scan);
-    observer.observe(document.documentElement, {
+  if (document.body) {
+    new MutationObserver(scan).observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -1566,10 +1612,21 @@ export function normalizeMaps(html: string, mapsBrowserKey: string, mapsMapId: s
   return processedHtml;
 }
 
-function injectSafetyHeadContent(html: string, css: string): string {
+function bookingCsp(booking?: BookingEmbedConfig): string {
+  const scriptOrigin = booking ? new URL(booking.scriptUrl).origin : '';
+  const apiOrigin = booking ? new URL(booking.apiOrigin ?? scriptOrigin).origin : '';
+  const connectOrigins = [...new Set([scriptOrigin, apiOrigin].filter(Boolean))];
+  return `default-src 'none'; script-src 'unsafe-inline'${scriptOrigin ? ` ${scriptOrigin}` : ''}; connect-src 'self'${connectOrigins.length ? ` ${connectOrigins.join(' ')}` : ''}; style-src 'unsafe-inline'; img-src *; media-src *;`;
+}
+
+function injectBookingCsp(html: string, booking: BookingEmbedConfig): string {
   const withoutExistingCsp = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src *; media-src *;">`;
-  return withoutExistingCsp.replace(/<\/head>/i, `${csp}\n<style>\n${css}\n</style>\n</head>`);
+  return withoutExistingCsp.replace(/<\/head>/i, `<meta http-equiv="Content-Security-Policy" content="${bookingCsp(booking)}">\n</head>`);
+}
+
+function injectSafetyHeadContent(html: string, css: string, booking?: BookingEmbedConfig): string {
+  const withoutExistingCsp = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
+  return withoutExistingCsp.replace(/<\/head>/i, `<meta http-equiv="Content-Security-Policy" content="${bookingCsp(booking)}">\n<style>\n${css}\n</style>\n</head>`);
 }
 
 function parseAttributes(attrStr: string): Record<string, string> {
@@ -1593,12 +1650,14 @@ export function renderBusinessSite({
   business,
   brand,
   googleMapsBrowserApiKey,
-  googleMapsMapId
+  googleMapsMapId,
+  bookingEmbed
 }: {
   business: MergedBusiness;
   brand: BrandPlan;
   googleMapsBrowserApiKey?: string;
   googleMapsMapId?: string;
+  bookingEmbed?: BookingEmbedConfig;
 }): string {
   const htmlContent = brand?.page_html;
   const cssContent = brand?.page_css;
@@ -1609,6 +1668,25 @@ export function renderBusinessSite({
   }
 
   const isTrustedOmp = brand.trustedOmpOutput === true;
+  const rawBusiness = business as unknown as {
+    category?: string;
+    primary_type?: string;
+    primaryType?: string;
+    types?: string | string[];
+  };
+  const cat = rawBusiness.category || '';
+  const pType = rawBusiness.primary_type || rawBusiness.primaryType || '';
+  const typesStr = Array.isArray(rawBusiness.types)
+    ? rawBusiness.types.join(', ')
+    : String(rawBusiness.types || '');
+  const isNailSalon = (
+    /nail/i.test(cat) || /beauty[ -_]?salon/i.test(cat) ||
+    /nail/i.test(pType) || /beauty[ -_]?salon/i.test(pType) ||
+    /nail/i.test(typesStr) || /beauty[ -_]?salon/i.test(typesStr)
+  );
+  const liveBookingEmbed = isNailSalon
+    ? bookingEmbed ?? (validateBookingEmbedConfig(business.bookingEmbed) ? business.bookingEmbed : undefined)
+    : undefined;
 
   if (isTrustedOmp) {
     if (!isCompleteHtmlDocument(htmlContent)) {
@@ -1737,7 +1815,10 @@ export function renderBusinessSite({
       processedHtml = processedHtml.replace(/<\/body>/i, `\n<script>\n${processedJs}\n</script>\n</body>`);
     }
 
-    return processedHtml;
+    if (liveBookingEmbed) {
+      processedHtml = replaceBookingSection(processedHtml, renderLiveBookingSection(liveBookingEmbed));
+    }
+    return liveBookingEmbed ? injectBookingCsp(processedHtml, liveBookingEmbed) : processedHtml;
   }
 
   const provenancePhrase = hasPublicProvenance(htmlContent);
@@ -1757,34 +1838,17 @@ export function renderBusinessSite({
   let cleanCss = sanitizeCss(cssContent);
   let processedHtml = cleanHtml;
 
-  // Cast to access potential optional properties like website, phone, primaryType, types without bare any
-  const rawBusiness = business as unknown as {
-    category?: string;
-    primary_type?: string;
-    primaryType?: string;
-    types?: string | string[];
-  };
-  const cat = rawBusiness.category || '';
-  const pType = rawBusiness.primary_type || rawBusiness.primaryType || '';
-  const typesStr = Array.isArray(rawBusiness.types)
-    ? rawBusiness.types.join(', ')
-    : String(rawBusiness.types || '');
-
-  const isNailSalon = (
-    /nail/i.test(cat) || /beauty[ -_]?salon/i.test(cat) ||
-    /nail/i.test(pType) || /beauty[ -_]?salon/i.test(pType) ||
-    /nail/i.test(typesStr) || /beauty[ -_]?salon/i.test(typesStr)
-  );
-
   if (isNailSalon) {
-    const bookingHtml = renderBookingPreviewSection(business);
-    processedHtml = replaceBookingSection(processedHtml, bookingHtml);
-    cleanCss = cleanCss + '\n' + BOOKING_PREVIEW_CSS;
+    processedHtml = replaceBookingSection(
+      processedHtml,
+      liveBookingEmbed ? renderLiveBookingSection(liveBookingEmbed) : renderBookingPreviewSection(business),
+    );
+    if (!liveBookingEmbed) cleanCss = cleanCss + '\n' + BOOKING_PREVIEW_CSS;
   }
 
   const { cleanHtml: htmlWithPhotoSources, attributionsHtml } = processPhotosAndAttributions(processedHtml, business.photoCandidates || []);
   const htmlWithAttributions = injectBeforeClosingBody(htmlWithPhotoSources, attributionsHtml);
-  const renderedHtml = injectSafetyHeadContent(htmlWithAttributions, cleanCss);
+  const renderedHtml = injectSafetyHeadContent(htmlWithAttributions, cleanCss, liveBookingEmbed);
   const finalProvenancePhrase = hasPublicProvenance(renderedHtml);
   if (finalProvenancePhrase) {
     throw new Error(`Final rendered HTML contains forbidden public provenance phrase: "${finalProvenancePhrase}"`);
@@ -1887,6 +1951,7 @@ export interface GenerateBusinessSitesOptions {
   onProgress?: SiteGenerationProgressCallback;
   googleMapsBrowserApiKey?: string;
   googleMapsMapId?: string;
+  bookingEmbed?: BookingEmbedConfig;
 }
 
 
@@ -1903,7 +1968,8 @@ export async function generateBusinessSites({
   currentDraft,
   onProgress,
   googleMapsBrowserApiKey,
-  googleMapsMapId
+  googleMapsMapId,
+  bookingEmbed
 }: GenerateBusinessSitesOptions): Promise<Manifest> {
   const emitProgress = (event: SiteGenerationProgressEvent) => {
     onProgress?.(event);
@@ -2027,7 +2093,8 @@ export async function generateBusinessSites({
       business,
       brand,
       googleMapsBrowserApiKey: googleMapsBrowserApiKey || process.env.GOOGLE_MAPS_BROWSER_API_KEY,
-      googleMapsMapId: googleMapsMapId || process.env.GOOGLE_MAPS_MAP_ID
+      googleMapsMapId: googleMapsMapId || process.env.GOOGLE_MAPS_MAP_ID,
+      bookingEmbed
     });
     const siteData = {
       generated_at: generatedAt,
