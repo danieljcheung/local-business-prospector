@@ -93,6 +93,21 @@ The generation workflow operates in a hybrid mode:
     *   *LLM Quality-Review Bypass:* To optimize API token spend, the pipeline skips the LLM quality-review call when the deterministic markup audits successfully pass. To override this default and explicitly force the LLM quality-review call, set any of the following environment variables to `true`: `FORCE_LLM_QUALITY_REVIEW`, `FORCE_QUALITY_REVIEW`, or `CONSERVATIVE_QUALITY_REVIEW`.
 *   **Live Failure Diagnostics:** Transient model transport failures such as `Cannot connect to API: other side closed` are retried inside the Mastra workflow before the job fails. If retries are exhausted, `/api/site-jobs/:jobId` returns a redacted actionable error with the last generation stage, and the server logs the redacted job ID/place ID/stage/error tuple for diagnosis.
 
+
+### Live booking handoff
+
+`POST /api/sites` accepts an optional `bookingEmbed` object for a provisioned booking tenant:
+
+```json
+{
+  "scriptUrl": "https://cdn.example.com/embed/v1/booking.js",
+  "apiOrigin": "https://book.example.com",
+  "tenantKey": "bk_pub_...",
+  "mode": "modal"
+}
+```
+
+`BOOKING_EMBED_ORIGIN` allowlists the HTTPS script origin. `BOOKING_API_ORIGIN` optionally allowlists a separate HTTPS API origin; when it is unset and `apiOrigin` is omitted, the script origin is used. `modal` output includes a `data-booking-trigger` button, passes `api-origin` to the custom element, and emits CSP `script-src`/`connect-src` directives for the configured origins. Invalid origins, modes, or non-publishable keys fail the generation request. Omitting `bookingEmbed` keeps the customer-safe static preview.
 ### Upgrading Drafts for Interested Prospects
 While `SITE_GENERATION_MODE=reference` provides rapid, source-grounded drafts for cold outreach, the Mastra/OpenAI pipeline serves as the premium regeneration/upgrade path. Once a cold prospect expresses interest, you can configure the server to live mode (or enter the temporary API keys) and trigger a regeneration. The live agent network will compose a custom, high-fidelity landing page with model-authored copy, tailored style guides, and sophisticated design rationales.
 
@@ -106,10 +121,8 @@ To support prospecting and showcase high-fidelity design potential, generated na
 *   **Service Selection Interface:** Polished, nonfunctional service selection cards.
 *   **Generic Artist/Team Cards:** Visually clean cards representing stylists/artists without inventing specific staff names or details.
 *   **Date & Time Preference Chips:** Nonfunctional choice chips allowing visitors to express broad preferences (e.g., "Morning preference", "Afternoon preference") rather than selecting exact appointment slots or showing real-time availability.
-*   **Deterministic Call-to-Action (CTA):**
-    *   If `business.website` exists, the CTA is rendered as a mock/disabled "Book Online" button (representing how the button would look on their new site) because the static site draft is a proposal to replace their current website.
-    *   If no website is registered for the business, the CTA is rendered as a visibly disabled, nonfunctional element displaying call or confirm language (e.g., "Please call to book").
-*   **Preview Invariant:** Reference and live-mode booking previews remain static proposals: no live booking backend, database integration, pricing, real staff names, or exact booking slots are generated. OMP mode is the trusted exception: it may generate client-side-only scripts and interactive mock forms, but those scripts still must not submit to a backend or expose server, Node, shell, tool, or subagent execution.
+*   **Deterministic Call-to-Action (CTA):** Without a validated `bookingEmbed` object, the preview CTA remains a mock/disabled "Book Online" button (or call/confirm language when no website is registered). With a validated `bookingEmbed`, the generated section renders the live booking custom element; `modal` mode supplies a trigger button and `inline`/`page` modes render the element directly.
+*   **Preview Invariant:** Reference and live-mode sites remain static proposals unless the authorized generation request supplies a validated `bookingEmbed`. Live booking markup exposes only the publishable tenant key; it never emits booking handoff tokens, API secrets, provider credentials, or customer records. OMP output may still generate client-side-only scripts, but those scripts must not submit to a backend or expose server, Node, shell, tool, or subagent execution.
 
 *   `SITE_GENERATION_MODE`: The generation engine mode.
     *   `reference`: Generates website drafts deterministically from real Google Places metadata and photos. Optimal for high-volume cold prospecting. Does not require an `OPENAI_API_KEY`. Defaults to a concurrency limit of `5` concurrent active jobs.
@@ -128,6 +141,10 @@ To support prospecting and showcase high-fidelity design potential, generated na
 *   `OMP_RPC_TRANSPORT`: Local subprocess fallback transport only: `rpc` (default) or `print`.
 *   `OMP_RPC_ARGS`: Local subprocess fallback arguments only. When set, overrides the generated subprocess args and disables automatic fallback unless `OMP_RPC_FORCE_FALLBACK=true`.
 *   `OMP_GENERATION_TIMEOUT_MS`: Timeout for OMP worker/subprocess generation jobs in milliseconds. Defaults to `900000` (15 minutes).
+*   `BOOKING_API_URL`: Absolute base URL for the booking API that owns onboarding records. The authenticated dashboard endpoint `POST /api/onboarding/from-prospect` reloads canonical Places details and sends only the approved business-field allowlist.
+*   `BOOKING_HANDOFF_TOKEN`: Narrow server-to-server bearer secret shared with the booking API's `PROSPECTOR_HANDOFF_TOKEN`. Source it from a secret store; it is never returned to the browser or written to prospect output.
+*   `BOOKING_EMBED_ORIGIN`: Required when accepting `bookingEmbed`; the HTTPS origin serving the public embed script, for example `https://cdn.example.com`.
+*   `BOOKING_API_ORIGIN`: Optional HTTPS origin for public booking API requests when it differs from the embed script origin, for example `https://book.example.com`. A supplied `bookingEmbed.apiOrigin` must match this allowlist.
 *   `GOOGLE_MAPS_BROWSER_API_KEY`: The browser-restricted API key embedded in generated frontend HTML for the Maps JavaScript API / Places UI Kit. Trusted generated pages that contain `<gmp-*>` Google Maps web components now receive a normalized Maps JavaScript loader automatically when this key is configured; key-less loaders are omitted. Configure it separately from the server's backend Places key (`GOOGLE_MAPS_API_KEY`) to prevent key exposure.
 *   `GOOGLE_MAPS_MAP_ID`: The optional map ID embedded in the generated HTML for customized Google Maps styling.
 *   `FORCE_LLM_QUALITY_REVIEW` / `FORCE_QUALITY_REVIEW` / `CONSERVATIVE_QUALITY_REVIEW`: Optional cost-control override flags. When set to `true`, the live generation pipeline explicitly forces the LLM quality-review call to run even when all deterministic audits pass. By default, the LLM quality review is bypassed to conserve API token costs.

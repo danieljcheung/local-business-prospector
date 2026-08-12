@@ -28,6 +28,8 @@ Running via Docker
       -e SQLITE_DB_PATH="/app/out/local-business-prospector.sqlite" \
       -e SITES_OUT="/app/out/sites" \
       -e ALLOWED_ORIGINS="https://prospector.danieljcheung.com" \
+      -e BOOKING_EMBED_ORIGIN="https://cdn.danieljcheung.com" \
+      -e BOOKING_API_ORIGIN="https://api.danieljcheung.com" \
       -e GOOGLE_MAPS_API_KEY="your-google-places-api-key" \
       -e CLOUDFLARE_R2_BUCKET="your-bucket" \
       -e CLOUDFLARE_R2_ACCESS_KEY_ID="your-access-key-id" \
@@ -78,6 +80,8 @@ Production Deployment & Environment Configuration
  - GOOGLE_MAPS_MAP_ID: The optional map ID embedded in the generated HTML for customized Google Maps styling.
  - ALLOW_UNAUTHENTICATED_PUBLIC: Set to "true" to allow public access in "off" mode (never use in production).
 - ALLOWED_ORIGINS: Comma-separated browser origins allowed for CORS when served behind a reverse proxy.
+- BOOKING_EMBED_ORIGIN: HTTPS origin that serves the versioned booking bundle. Production is `https://cdn.danieljcheung.com`; preview can use `https://book-preview.danieljcheung.com` because the public Worker serves `/embed/v1/booking.js`.
+- BOOKING_API_ORIGIN: HTTPS origin for the public booking API. Production is `https://api.danieljcheung.com`; preview is `https://book-preview.danieljcheung.com`. A supplied `bookingEmbed.apiOrigin` must match this value.
 - CREDENTIAL_ENTRY_MODE: Configures if ephemeral session key entry is enabled. Options are:
   * session: Enables authenticated ephemeral server-side session credential entry (returning `credentialEntry.mode = 'session'` in the API). Users can POST temporary keys to /api/settings/providers and DELETE them when done.
   * (any other value / unset): Default. Ephemeral key entry is disabled (returning `credentialEntry.mode = 'disabled'` in the API). API keys are sourced solely from process environment variables (e.g. GOOGLE_MAPS_API_KEY, OPENAI_API_KEY). Environment variables/Kubernetes Secrets remain the recommended secure source of truth in production. Mutating provider endpoints are disabled.
